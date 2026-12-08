@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Plus, X, Upload, Loader2, Trash2 } from "lucide-react";
 import API from "../api/axios";
@@ -18,44 +18,86 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
       stock: s.stock ?? "",
     })) || [{ size: "", price: "", stock: "" }],
   });
-  const [images, setImages] = useState([]);
-  const [previews, setPreviews] = useState(product?.images || []);
+  const [existingImages, setExistingImages] = useState(product?.images || []);
+  const [newImages, setNewImages] = useState([]); // [{ file, url }]
   const [loading, setLoading] = useState(false);
 
+  const newImagesRef = useRef(newImages);
+  useEffect(() => {
+    newImagesRef.current = newImages;
+  }, [newImages]);
+
+  useEffect(() => {
+    return () => {
+      newImagesRef.current.forEach(({ url }) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
   const handleSizeChange = (i, field, val) => {
-    const updated = [...form.sizes];
-    updated[i][field] = val;
-    setForm({ ...form, sizes: updated });
+    setForm(prev => ({
+      ...prev,
+      sizes: prev.sizes.map((s, idx) => (idx === i ? { ...s, [field]: val } : s)),
+    }));
   };
 
-  const addSize = () => setForm({ ...form, sizes: [...form.sizes, { size: "", price: "", stock: "" }] });
-  const removeSize = (i) => setForm({ ...form, sizes: form.sizes.filter((_, idx) => idx !== i) });
+  const addSize = () => setForm(prev => ({ ...prev, sizes: [...prev.sizes, { size: "", price: "", stock: "" }] }));
+  const removeSize = (i) => setForm(prev => ({ ...prev, sizes: prev.sizes.filter((_, idx) => idx !== i) }));
+
+  const totalImages = existingImages.length + newImages.length;
 
   const handleImages = (e) => {
-    const files = Array.from(e.target.files).slice(0, 5);
-    setImages(files);
-    setPreviews(files.map(f => URL.createObjectURL(f)));
+    const remainingSlots = Math.max(0, 5 - totalImages);
+    const files = Array.from(e.target.files || []).slice(0, remainingSlots);
+    if (files.length > 0) {
+      const additions = files.map(file => ({ file, url: URL.createObjectURL(file) }));
+      setNewImages(prev => [...prev, ...additions]);
+    }
+    e.target.value = "";
   };
 
-  const removeImage = (i) => {
-    setImages(images.filter((_, idx) => idx !== i));
-    setPreviews(previews.filter((_, idx) => idx !== i));
+  const removeExistingImage = (idx) => {
+    setExistingImages(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const removeNewImage = (idx) => {
+    setNewImages(prev => {
+      const target = prev[idx];
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((_, i) => i !== idx);
+    });
   };
 
   const handleSubmit = async () => {
-    if (!form.name || !form.category || form.sizes.length === 0) {
+    if (!form.name.trim() || !form.category.trim() || form.sizes.length === 0) {
       showToast("Name, category and at least one size are required", "error");
       return;
     }
 
+    const invalidSize = form.sizes.some(
+      s => !String(s.size).trim() || s.price === "" || Number(s.price) < 0 || (s.stock !== "" && Number(s.stock) < 0)
+    );
+    if (invalidSize) {
+      showToast("Each size needs a name, non-negative price, and non-negative stock", "error");
+      return;
+    }
+
+    const normalizedSizes = form.sizes.map(s => ({
+      size: String(s.size).trim(),
+      price: Number(s.price),
+      stock: s.stock === "" ? 0 : Number(s.stock),
+    }));
+
     setLoading(true);
     try {
       const data = new FormData();
-      data.append("name", form.name);
+      data.append("name", form.name.trim());
       data.append("description", form.description);
       data.append("category", form.category.toLowerCase().trim());
-      data.append("sizes", JSON.stringify(form.sizes));
-      images.forEach(img => data.append("images", img));
+      data.append("sizes", JSON.stringify(normalizedSizes));
+      if (isEdit) {
+        data.append("existingImages", JSON.stringify(existingImages));
+      }
+      newImages.forEach(({ file }) => data.append("images", file));
 
       if (isEdit) {
         await API.patch(`/api/v1/products/${product._id}`, data, { headers: { "Content-Type": "multipart/form-data" } });
@@ -191,19 +233,36 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
 
           {/* Images */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-gray-600">Images (max 5)</label>
-            <label className="glass-dropzone flex items-center justify-center gap-2 cursor-pointer rounded-xl px-4 py-4 transition-colors">
-              <Upload size={16} className="text-gray-400 shrink-0" />
-              <span className="text-xs text-gray-400 text-center">Click to upload images</span>
-              <input type="file" accept="image/*" multiple className="hidden" onChange={handleImages} />
+            <label className="text-xs font-semibold text-gray-600">
+              Images ({totalImages}/5)
             </label>
-            {previews.length > 0 && (
+            {totalImages < 5 && (
+              <label className="glass-dropzone flex items-center justify-center gap-2 cursor-pointer rounded-xl px-4 py-4 transition-colors">
+                <Upload size={16} className="text-gray-400 shrink-0" />
+                <span className="text-xs text-gray-400 text-center">Click to upload images</span>
+                <input type="file" accept="image/*" multiple className="hidden" onChange={handleImages} />
+              </label>
+            )}
+            {totalImages > 0 && (
               <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
-                {previews.map((p, i) => (
-                  <div key={i} className="relative aspect-square">
-                    <img src={p} alt="" className="w-full h-full rounded-xl object-cover border border-white/70" />
+                {existingImages.map((url, i) => (
+                  <div key={`existing-${url}-${i}`} className="relative aspect-square">
+                    <img src={url} alt="" className="w-full h-full rounded-xl object-cover border border-white/70" />
                     <button
-                      onClick={() => removeImage(i)}
+                      type="button"
+                      onClick={() => removeExistingImage(i)}
+                      className="absolute -top-1.5 -right-1.5 bg-red-500 hover:bg-red-600 text-white rounded-full p-0.5 shadow-sm"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+                {newImages.map((item, i) => (
+                  <div key={`new-${item.url}`} className="relative aspect-square">
+                    <img src={item.url} alt="" className="w-full h-full rounded-xl object-cover border border-white/70" />
+                    <button
+                      type="button"
+                      onClick={() => removeNewImage(i)}
                       className="absolute -top-1.5 -right-1.5 bg-red-500 hover:bg-red-600 text-white rounded-full p-0.5 shadow-sm"
                     >
                       <X size={11} />

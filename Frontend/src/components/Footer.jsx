@@ -3,9 +3,9 @@ import { Mail, Phone, MapPin, ArrowRight, ArrowUp, Instagram, Facebook, Clock, M
 import { Link } from "react-router-dom";
 
 // Same logo asset used in the Navbar
-import logo from "../assets/logo.png";
+import logo from "../assets/logo.webp";
 
-const WHATSAPP_NUMBER = "7004335880";
+const WHATSAPP_NUMBER = "917004335880";
 const WHATSAPP_DEFAULT_MSG = encodeURIComponent("Hi! I have a question about Skool Box Store.");
 const WA_LINK = `https://wa.me/${WHATSAPP_NUMBER}?text=${WHATSAPP_DEFAULT_MSG}`;
 

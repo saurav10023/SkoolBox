@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Plus, Minus, X, Package, Loader2, FilePlus2, User, ShoppingBag, Settings2 } from "lucide-react";
 import API from "../api/axios";
 import { ORDER_STATUSES } from "./constants";
@@ -38,15 +38,15 @@ const CreateOrder = ({ showToast }) => {
   const [paymentStatus, setPaymentStatus] = useState("pending");
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => { fetchProducts(); }, []);
-
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     try {
       const res = await API.get("/api/v1/products");
       setProducts(res.data.data || []);
     } catch { showToast("Failed to fetch products", "error"); }
     finally { setLoadingProducts(false); }
-  };
+  }, [showToast]);
+
+  useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
   const selectedProduct = products.find(p => p._id === selectedProductId);
   const availableSizes = selectedProduct?.sizes || [];

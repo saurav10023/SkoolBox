@@ -91,7 +91,7 @@ API.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest?._retry) {
       originalRequest._retry = true;
 
       try {
@@ -115,7 +115,9 @@ API.interceptors.response.use(
         // If refresh fails, the session is truly dead
         localStorage.removeItem("user");
         localStorage.removeItem("accessToken");
-        window.location.href = "/login";
+        if (!originalRequest._skipAuthRedirect && window.location.pathname !== "/login") {
+          window.location.href = "/login";
+        }
         return Promise.reject(refreshError);
       }
     }

@@ -27,15 +27,18 @@ const ProductCard = ({ product, index, navigate }) => {
     ? Math.min(...product.sizes.map((s) => s.price))
     : null;
 
-  const isOutOfStock = product.sizes?.every((s) => s.stock === 0);
+  const isOutOfStock = !product.sizes?.length || product.sizes.every((s) => Number(s.stock) <= 0);
   const hasSecondImage = Boolean(product.images?.[1]);
 
   useEffect(() => {
-    if (imgRef.current?.complete) setLoaded(true);
+    const raf = requestAnimationFrame(() => {
+      if (imgRef.current?.complete) setLoaded(true);
+    });
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   const open = () => {
-    if (!isOutOfStock) navigate(`/products/${product._id}`);
+    navigate(`/products/${product._id}`);
   };
 
   const handleMove = (e) => {
@@ -55,12 +58,11 @@ const ProductCard = ({ product, index, navigate }) => {
         }
       }}
       role="link"
-      tabIndex={isOutOfStock ? -1 : 0}
-      aria-disabled={isOutOfStock}
+      tabIndex={0}
       aria-label={`${product.name}${isOutOfStock ? ", out of stock" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 70}ms` }}
-      className={`uf-card uf-enter group rounded-3xl overflow-hidden flex flex-col
-        ${isOutOfStock ? "opacity-70 cursor-not-allowed" : "uf-card-live cursor-pointer"}`}
+      className={`uf-card uf-enter group rounded-3xl overflow-hidden flex flex-col uf-card-live cursor-pointer
+        ${isOutOfStock ? "opacity-75" : ""}`}
     >
       {/* Image */}
       <div className="relative h-44 sm:h-56 overflow-hidden m-1.5 rounded-[1.25rem] bg-white/40">
@@ -135,10 +137,9 @@ const ProductCard = ({ product, index, navigate }) => {
         <button
           onClick={(e) => {
             e.stopPropagation();
-            if (!isOutOfStock) navigate(`/products/${product._id}`);
+            navigate(`/products/${product._id}`);
           }}
-          disabled={isOutOfStock}
-          className="glass-view-btn w-full flex items-center justify-center gap-1.5 text-blue-700 text-xs sm:text-[13px] font-semibold py-2.5 rounded-2xl disabled:opacity-50 disabled:cursor-not-allowed"
+          className="glass-view-btn w-full flex items-center justify-center gap-1.5 text-blue-700 text-xs sm:text-[13px] font-semibold py-2.5 rounded-2xl"
         >
           <ShoppingBag size={14} />
           View Product

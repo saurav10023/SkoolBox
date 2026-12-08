@@ -5,9 +5,9 @@ import API from "../api/axios";
 import { RecaptchaVerifier, signInWithPhoneNumber } from "firebase/auth";
 import { auth } from "../firebase";
 
-import logo from "../assets/logo.png";
+import logo from "../assets/logo.webp";
 
-const SUPPORT_WHATSAPP = "7004335880";
+const SUPPORT_WHATSAPP = "917004335880";
 
 export default function ForgotPassword() {
   const navigate = useNavigate();

@@ -12,7 +12,7 @@ import {
 } from "firebase/auth";
 import { auth } from "../firebase";
 
-import logo from "../assets/logo.png";
+import logo from "../assets/logo.webp";
 
 export default function Register() {
   const { login, user } = useAuth();

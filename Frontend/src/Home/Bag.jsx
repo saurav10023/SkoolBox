@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ShoppingBag, AlertCircle, ChevronRight, Tag, ArrowUpRight } from "lucide-react";
 import API from "../api/axios";
@@ -7,28 +7,35 @@ import API from "../api/axios";
    (via the ref callback), so it works for elements that appear after async data. */
 const useFadeIn = () => {
   const observerRef = useRef(null);
-  if (!observerRef.current) {
-    observerRef.current = new IntersectionObserver(
+  const elementsRef = useRef(new Set());
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             entry.target.classList.add("in-view");
-            observerRef.current.unobserve(entry.target);
+            observer.unobserve(entry.target);
           }
         });
       },
       { threshold: 0.1 }
     );
-  }
-
-  useEffect(() => {
-    const observer = observerRef.current;
-    return () => observer?.disconnect();
+    observerRef.current = observer;
+    elementsRef.current.forEach((el) => observer.observe(el));
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
   }, []);
 
-  return (el) => {
-    if (el) observerRef.current.observe(el);
-  };
+  return useCallback((el) => {
+    if (!el) return;
+    elementsRef.current.add(el);
+    if (observerRef.current) {
+      observerRef.current.observe(el);
+    }
+  }, []);
 };
 
 /* ───────────── Skeleton ───────────── */
@@ -55,15 +62,18 @@ const ProductCard = ({ product, index, navigate, addFadeRef }) => {
     ? Math.min(...product.sizes.map((s) => s.price))
     : null;
 
-  const isOutOfStock = product.sizes?.every((s) => s.stock === 0);
+  const isOutOfStock = !product.sizes?.length || product.sizes.every((s) => Number(s.stock) <= 0);
   const hasSecondImage = Boolean(product.images?.[1]);
 
   useEffect(() => {
-    if (imgRef.current?.complete) setLoaded(true);
+    const raf = requestAnimationFrame(() => {
+      if (imgRef.current?.complete) setLoaded(true);
+    });
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   const open = () => {
-    if (!isOutOfStock) navigate(`/products/${product._id}`);
+    navigate(`/products/${product._id}`);
   };
 
   const handleMove = (e) => {
@@ -84,12 +94,11 @@ const ProductCard = ({ product, index, navigate, addFadeRef }) => {
         }
       }}
       role="link"
-      tabIndex={isOutOfStock ? -1 : 0}
-      aria-disabled={isOutOfStock}
+      tabIndex={0}
       aria-label={`${product.name}${isOutOfStock ? ", out of stock" : ""}`}
       style={{ animationDelay: `${Math.min(index, 11) * 70}ms` }}
-      className={`uf-card uf-reveal group rounded-3xl overflow-hidden flex flex-col
-        ${isOutOfStock ? "opacity-70 cursor-not-allowed" : "uf-card-live cursor-pointer"}`}
+      className={`uf-card uf-reveal group rounded-3xl overflow-hidden flex flex-col uf-card-live cursor-pointer
+        ${isOutOfStock ? "opacity-75" : ""}`}
     >
       {/* Image */}
       <div className="relative h-44 sm:h-56 overflow-hidden m-1.5 rounded-[1.25rem] bg-white/40">
@@ -164,10 +173,9 @@ const ProductCard = ({ product, index, navigate, addFadeRef }) => {
         <button
           onClick={(e) => {
             e.stopPropagation();
-            if (!isOutOfStock) navigate(`/products/${product._id}`);
+            navigate(`/products/${product._id}`);
           }}
-          disabled={isOutOfStock}
-          className="glass-view-btn w-full flex items-center justify-center gap-1.5 text-blue-700 text-xs sm:text-[13px] font-semibold py-2.5 rounded-2xl disabled:opacity-50 disabled:cursor-not-allowed"
+          className="glass-view-btn w-full flex items-center justify-center gap-1.5 text-blue-700 text-xs sm:text-[13px] font-semibold py-2.5 rounded-2xl"
         >
           <ShoppingBag size={14} />
           View Product

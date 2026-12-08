@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { createElement, useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { ShoppingCart, Menu, X, LogOut, Shield, ChevronRight, Search, Loader2, ShoppingBag, Shirt, Backpack, PenLine, Footprints } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import API from "../api/axios";
 
-import logo from "../assets/logo.png";
+import logo from "../assets/logo.webp";
 
 const navLinks = [
   { label: "Uniforms", to: "/products?category=uniform", icon: Shirt },
@@ -231,9 +231,9 @@ const Navbar = () => {
 
             {/* Desktop links (lg and up) */}
             <div className="hidden lg:flex items-center gap-1">
-              {navLinks.map(({ label, to, icon: Icon }) => (
+              {navLinks.map(({ label, to, icon }) => (
                 <Link key={label} to={to} data-active={isActive(to)} className="nb-link nb-focus">
-                  <Icon size={15} className="hidden xl:block" />
+                  {createElement(icon, { size: 15, className: "hidden xl:block" })}
                   {label}
                 </Link>
               ))}
@@ -401,10 +401,10 @@ const Navbar = () => {
 
             <p className="px-1 mb-2 text-xs font-semibold text-gray-400">Shop</p>
             <div className="space-y-2">
-              {navLinks.map(({ label, to, icon: Icon }) => (
+              {navLinks.map(({ label, to, icon }) => (
                 <Link key={label} to={to} onClick={() => setMenuOpen(false)} data-active={isActive(to)} className="nb-row nb-focus">
                   <span className="nb-chip flex items-center justify-center w-10 h-10 rounded-xl shrink-0">
-                    <Icon size={17} className="text-blue-600" />
+                    {createElement(icon, { size: 17, className: "text-blue-600" })}
                   </span>
                   <span className="flex-1">{label}</span>
                   <ChevronRight size={15} className="text-gray-300" />

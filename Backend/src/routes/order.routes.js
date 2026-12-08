@@ -124,4 +124,11 @@ router.patch(
   cancelOrder
 );
 
+// Delete own settled order
+router.delete(
+  "/:orderId",
+  verifyjwt,
+  deleteOrder
+);
+
 export default router;

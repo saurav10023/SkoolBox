@@ -19,12 +19,28 @@ const createOrderPayment = asyncHandler(async (req, res) => {
   const order = await Order.findById(orderId);
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (order.user.toString() !== req.user._id.toString()) {
+  if (!order.user || order.user.toString() !== req.user._id.toString()) {
     throw new ApiError(403, "Unauthorized");
   }
 
   if (order.paymentMethod !== "online") {
     throw new ApiError(400, "This is a COD order, no payment needed");
+  }
+
+  if (order.orderStatus === "cancelled") {
+    throw new ApiError(400, "Cannot initiate payment for a cancelled order");
+  }
+
+  if (order.paymentStatus === "paid") {
+    throw new ApiError(400, "Order is already paid");
+  }
+
+  if (order.paymentStatus !== "pending") {
+    throw new ApiError(400, `Cannot initiate payment when payment status is ${order.paymentStatus}`);
+  }
+
+  if (order.orderStatus !== "placed") {
+    throw new ApiError(400, "Payment can only be initiated for placed orders");
   }
 
 const razorpayOrder = await razorpay.orders.create({
@@ -51,6 +67,10 @@ const razorpayOrder = await razorpay.orders.create({
 const verifyPayment = asyncHandler(async (req, res) => {
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
 
+  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    throw new ApiError(400, "Payment verification details are required");
+  }
+
   const sign = razorpay_order_id + "|" + razorpay_payment_id;
   const expectedSignature = crypto
     .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
@@ -64,9 +84,25 @@ const verifyPayment = asyncHandler(async (req, res) => {
   const order = await Order.findOne({ razorpayOrderId: razorpay_order_id });
   if (!order) throw new ApiError(404, "Order not found");
 
+  if (!order.user || order.user.toString() !== req.user._id.toString()) {
+    throw new ApiError(403, "Unauthorized");
+  }
+
+  if (order.paymentStatus === "paid") {
+    return res.status(200).json(
+      new ApiResponse(200, order, "Payment already verified")
+    );
+  }
+
+  if (order.orderStatus === "cancelled") {
+    throw new ApiError(400, "Cannot verify payment for a cancelled order");
+  }
+
   order.paymentStatus = "paid";
   order.razorpayPaymentId = razorpay_payment_id;
-  order.orderStatus = "processing";
+  if (order.orderStatus === "placed") {
+    order.orderStatus = "processing";
+  }
   await order.save();
 
   return res.status(200).json(
@@ -78,8 +114,26 @@ const verifyPayment = asyncHandler(async (req, res) => {
 const handlePaymentFailure = asyncHandler(async (req, res) => {
   const { razorpay_order_id } = req.body;
 
+  if (!razorpay_order_id) {
+    throw new ApiError(400, "Razorpay order ID is required");
+  }
+
   const order = await Order.findOne({ razorpayOrderId: razorpay_order_id });
   if (!order) throw new ApiError(404, "Order not found");
+
+  if (!order.user || order.user.toString() !== req.user._id.toString()) {
+    throw new ApiError(403, "Unauthorized");
+  }
+
+  if (order.paymentStatus === "paid") {
+    throw new ApiError(400, "Cannot mark a paid order as failed");
+  }
+
+  if (order.paymentStatus === "failed" || order.orderStatus === "cancelled") {
+    return res.status(200).json(
+      new ApiResponse(200, order, "Payment failure already recorded")
+    );
+  }
 
   for (const item of order.orderItems) {
     await Product.updateOne(

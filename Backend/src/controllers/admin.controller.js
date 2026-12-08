@@ -8,14 +8,15 @@ import { Product } from "../models/Product.model.js";
 import mongoose from "mongoose";
 // Middleware: verifyjwt + verifyAdmin must run before this
 const registerAdmin = asyncHandler(async (req, res) => {
-  const { mobileNumber, email, userName, password } = req.body;
+  const { mobileNumber, email, username, userName, password } = req.body;
+  const resolvedUsername = (username || userName || "").trim();
 
-  if ([mobileNumber, email, userName, password].some(f => !f || f.trim() === "")) {
+  if ([mobileNumber, email, resolvedUsername, password].some(f => !f || f.trim() === "")) {
     throw new ApiError(400, "All fields are required");
   }
 
   const existedUser = await User.findOne({
-    $or: [{ mobileNumber }, { email }],
+    $or: [{ mobileNumber }, { email: email.toLowerCase().trim() }, { username: resolvedUsername.toLowerCase() }],
   });
 
   if (existedUser) {
@@ -29,7 +30,7 @@ const registerAdmin = asyncHandler(async (req, res) => {
     mobileNumber,
     email,
     password,
-    userName: userName.toUpperCase(),
+    username: resolvedUsername.toLowerCase(),
     avatar: avatar?.url || "https://api.dicebear.com/7.x/initials/svg?seed=User",
     role: "admin", // explicitly admin
   });
@@ -99,7 +100,7 @@ const getTotalUsers = asyncHandler(async (req , res)=>{
 
 const getTotalRevenue = asyncHandler(async (req, res) => {
   const result = await Order.aggregate([
-    { $match: { orderStatus: "delivered" } },
+    { $match: { paymentStatus: "paid" } },
     { $group: { _id: null, total: { $sum: "$totalAmount" } } },
   ]);
 
@@ -414,15 +415,25 @@ const getProductSelloutTrack = asyncHandler(async (req, res) => {
     { $match: { "orderItems.product": productObjectId } },
     { $unwind: "$orderItems" },
     { $match: { "orderItems.product": productObjectId } },
+    {
+      $lookup: {
+        from: "users",
+        localField: "user",
+        foreignField: "_id",
+        as: "userInfo",
+      },
+    },
+    { $unwind: { path: "$userInfo", preserveNullAndEmptyArrays: true } },
     { $sort: { createdAt: -1 } },
     {
       $project: {
         _id: 0,
         orderId: "$_id",
         orderNumber: 1,
-        customerName: 1,
-        phoneNumber: 1,
-        email: 1,
+        customerName: { $ifNull: ["$customerName", "$userInfo.username"] },
+        phoneNumber: { $ifNull: ["$phoneNumber", "$userInfo.mobileNumber"] },
+        email: { $ifNull: ["$email", "$userInfo.email"] },
+        createdByAdmin: 1,
         size: "$orderItems.size",
         quantity: "$orderItems.quantity",
         price: "$orderItems.price",

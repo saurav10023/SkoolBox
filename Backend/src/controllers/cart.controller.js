@@ -9,8 +9,13 @@ import { Order } from "../models/order.model.js";
 const addToCart = asyncHandler(async (req, res) => {
   const { productId, quantity, size } = req.body;
 
-  if (!productId || !quantity || !size) {
+  if (!productId || quantity === undefined || !size) {
     throw new ApiError(400, "Product, quantity, and size are required");
+  }
+
+  const qty = Number(quantity);
+  if (!Number.isInteger(qty) || qty < 1) {
+    throw new ApiError(400, "Quantity must be a positive integer");
   }
 
   const product = await Product.findById(productId);
@@ -19,7 +24,7 @@ const addToCart = asyncHandler(async (req, res) => {
 
   const sizeData = product.sizes.find(s => s.size === size);
   if (!sizeData) throw new ApiError(400, "Selected size not available");
-  if (sizeData.stock < quantity) throw new ApiError(400, "Not enough stock available");
+  if (sizeData.stock < qty) throw new ApiError(400, "Not enough stock available");
 
   // price captured at time of adding
   const price = sizeData.price;
@@ -29,7 +34,7 @@ const addToCart = asyncHandler(async (req, res) => {
   if (!cart) {
     cart = await Cart.create({
       user: req.user._id,
-      items: [{ product: productId, quantity, size, price }]
+      items: [{ product: productId, quantity: qty, size, price }]
     });
   } else {
     const itemIndex = cart.items.findIndex(
@@ -38,14 +43,14 @@ const addToCart = asyncHandler(async (req, res) => {
 
     if (itemIndex > -1) {
       // check stock against new total quantity
-      const newQuantity = cart.items[itemIndex].quantity + quantity;
+      const newQuantity = cart.items[itemIndex].quantity + qty;
       if (sizeData.stock < newQuantity)
         throw new ApiError(400, "Not enough stock available");
 
       cart.items[itemIndex].quantity = newQuantity;
       cart.items[itemIndex].price = price; // update price in case it changed
     } else {
-      cart.items.push({ product: productId, quantity, size, price });
+      cart.items.push({ product: productId, quantity: qty, size, price });
     }
 
     await cart.save();
@@ -74,8 +79,9 @@ const getCart = asyncHandler(async (req, res) => {
 const updateCartItem = asyncHandler(async (req, res) => {
   const { productId, size, quantity } = req.body;
 
-  if (!productId || !size || quantity === undefined || quantity <= 0) {
-    throw new ApiError(400, "Product, size, and quantity > 0 are required");
+  const qty = Number(quantity);
+  if (!productId || !size || !Number.isInteger(qty) || qty < 1) {
+    throw new ApiError(400, "Product, size, and a positive integer quantity are required");
   }
 
   const cart = await Cart.findOne({ user: req.user._id });
@@ -91,9 +97,9 @@ const updateCartItem = asyncHandler(async (req, res) => {
 
   const sizeData = product.sizes.find(s => s.size === size);
   if (!sizeData) throw new ApiError(400, "Selected size not available");
-  if (sizeData.stock < quantity) throw new ApiError(400, "Not enough stock available");
+  if (sizeData.stock < qty) throw new ApiError(400, "Not enough stock available");
 
-  item.quantity = quantity;
+  item.quantity = qty;
   item.price = sizeData.price; // refresh price on update
   await cart.save();
 

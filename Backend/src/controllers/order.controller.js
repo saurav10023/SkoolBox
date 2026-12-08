@@ -4,6 +4,7 @@ import { Product } from "../models/Product.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { parsePagination } from "../utils/pagination.js";
 
 // NO Razorpay imports here — that lives in payment.controller.js
 // import Razorpay from "razorpay"
@@ -27,6 +28,30 @@ async function createOrderWithRetry(orderData, attempts = 2) {
   }
 }
 
+/* ---------------- HELPERS: atomic stock reservation & rollback ---------------- */
+async function reserveStock(productId, size, qty, productName) {
+  const result = await Product.updateOne(
+    {
+      _id: productId,
+      sizes: { $elemMatch: { size, stock: { $gte: qty } } },
+    },
+    { $inc: { "sizes.$.stock": -qty } }
+  );
+
+  if (result.modifiedCount === 0) {
+    throw new ApiError(400, `${productName} (${size}) does not have enough stock left`);
+  }
+}
+
+async function rollbackReservedStock(reservedItems) {
+  for (const item of reservedItems) {
+    await Product.updateOne(
+      { _id: item.product, "sizes.size": item.size },
+      { $inc: { "sizes.$.stock": item.quantity } }
+    );
+  }
+}
+
 /* ---------------- CREATE ORDER ---------------- */
 const createOrder = asyncHandler(async (req, res) => {
   const { deliveryAddress, city, phoneNumber, paymentMethod, buyNow, items } = req.body;
@@ -35,10 +60,6 @@ const createOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, "All fields are required");
   }
 
-  // const validPaymentMethods = ["cod", "online"];
-  // if (!validPaymentMethods.includes(paymentMethod)) {
-  //   throw new ApiError(400, "Invalid payment method. Use 'cod' or 'online'");
-  // }
   // COD disabled for customer-placed orders — online payment only.
   // (Admin can still record COD manually via createOrderAdmin for
   // offline/manual orders; existing COD orders are untouched.)
@@ -49,112 +70,134 @@ const createOrder = asyncHandler(async (req, res) => {
 
   let totalAmount = 0;
   const orderItems = [];
+  const reservedItems = [];
   let cart = null; // only populated/used for the cart-based flow
 
-  if (buyNow) {
-    // ── Buy Now flow: build the order from the items the client sent,
-    // never touch the user's cart ──
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new ApiError(400, "No items provided for Buy Now order");
-    }
-
-    for (const item of items) {
-      const { product: productId, size, quantity } = item;
-
-      if (!productId || !size || !quantity) {
-        throw new ApiError(400, "Each item requires product, size and quantity");
+  try {
+    if (buyNow) {
+      // ── Buy Now flow: build the order from the items the client sent,
+      // never touch the user's cart ──
+      if (!Array.isArray(items) || items.length === 0) {
+        throw new ApiError(400, "No items provided for Buy Now order");
       }
 
-      const product = await Product.findById(productId);
-      if (!product) throw new ApiError(404, "Product not found");
+      for (const item of items) {
+        const { product: productId, size, quantity } = item;
 
-      const sizeData = product.sizes.find(s => s.size === size);
-      if (!sizeData) throw new ApiError(400, `Size not available for ${product.name}`);
-      if (sizeData.stock < quantity) {
-        throw new ApiError(400, `${product.name} (${size}) only has ${sizeData.stock} items left`);
+        if (!productId || !size || quantity === undefined) {
+          throw new ApiError(400, "Each item requires product, size and quantity");
+        }
+
+        const qty = Number(quantity);
+        if (!Number.isInteger(qty) || qty < 1) {
+          throw new ApiError(400, "Item quantity must be a positive integer");
+        }
+
+        const product = await Product.findById(productId);
+        if (!product) throw new ApiError(404, "Product not found");
+        if (product.isAvailable === false) {
+          throw new ApiError(400, `${product.name} is currently unavailable`);
+        }
+
+        const sizeData = product.sizes.find(s => s.size === size);
+        if (!sizeData) throw new ApiError(400, `Size not available for ${product.name}`);
+        if (sizeData.stock < qty) {
+          throw new ApiError(400, `${product.name} (${size}) only has ${sizeData.stock} items left`);
+        }
+
+        await reserveStock(product._id, size, qty, product.name);
+        reservedItems.push({ product: product._id, size, quantity: qty });
+
+        // Trust the server-side price, not whatever the client sent
+        const safePrice = sizeData.price;
+
+        totalAmount += safePrice * qty;
+        orderItems.push({
+          product: product._id,
+          quantity: qty,
+          price: safePrice,
+          size
+        });
+      }
+    } else {
+      // ── Regular cart-based flow ──
+      cart = await Cart.findOne({ user: req.user._id }).populate("items.product");
+      if (!cart || cart.items.length === 0) {
+        throw new ApiError(400, "Cart is empty");
       }
 
-      // Trust the server-side price, not whatever the client sent, to avoid
-      // a tampered payload undercharging the customer.
-      const safePrice = sizeData.price;
+      for (const item of cart.items) {
+        const product = item.product;
+        if (!product) throw new ApiError(404, "Product not found");
+        if (product.isAvailable === false) {
+          throw new ApiError(400, `${product.name} is currently unavailable`);
+        }
 
-      totalAmount += safePrice * quantity;
-      orderItems.push({
-        product: product._id,
-        quantity,
-        price: safePrice,
-        size
-      });
+        const qty = Number(item.quantity);
+        if (!Number.isInteger(qty) || qty < 1) {
+          throw new ApiError(400, `Invalid quantity for ${product.name}`);
+        }
 
-      await Product.updateOne(
-        { _id: product._id, "sizes.size": size },
-        { $inc: { "sizes.$.stock": -quantity } }
-      );
-    }
-  } else {
-    // ── Regular cart-based flow ──
-    cart = await Cart.findOne({ user: req.user._id }).populate("items.product");
-    if (!cart || cart.items.length === 0) {
-      throw new ApiError(400, "Cart is empty");
-    }
+        const sizeData = product.sizes.find(s => s.size === item.size);
+        if (!sizeData) throw new ApiError(400, `Size not available for ${product.name}`);
+        if (sizeData.stock < qty) {
+          throw new ApiError(400, `${product.name} (${item.size}) only has ${sizeData.stock} items left`);
+        }
 
-    for (const item of cart.items) {
-      const product = item.product;
-      if (!product) throw new ApiError(404, "Product not found");
+        await reserveStock(product._id, item.size, qty, product.name);
+        reservedItems.push({ product: product._id, size: item.size, quantity: qty });
 
-      const sizeData = product.sizes.find(s => s.size === item.size);
-      if (!sizeData) throw new ApiError(400, `Size not available for ${product.name}`);
-      if (sizeData.stock < item.quantity) {
-        throw new ApiError(400, `${product.name} (${item.size}) only has ${sizeData.stock} items left`);
+        const safePrice = sizeData.price;
+        totalAmount += safePrice * qty;
+        orderItems.push({
+          product: product._id,
+          quantity: qty,
+          price: safePrice,
+          size: item.size
+        });
       }
-
-      totalAmount += item.price * item.quantity;
-      orderItems.push({
-        product: product._id,
-        quantity: item.quantity,
-        price: item.price,
-        size: item.size
-      });
-
-      await Product.updateOne(
-        { _id: product._id, "sizes.size": item.size },
-        { $inc: { "sizes.$.stock": -item.quantity } }
-      );
     }
+
+    // Just create DB order — no Razorpay here
+    const order = await createOrderWithRetry({
+      user: req.user._id,
+      orderItems,
+      totalAmount,
+      deliveryAddress,
+      city,
+      phoneNumber,
+      paymentMethod,
+      paymentStatus: "pending"
+    });
+
+    // Only clear the cart if this order actually came from the cart —
+    // a Buy Now purchase never touched it, so there's nothing to clear.
+    if (!buyNow && cart) {
+      cart.items = [];
+      await cart.save();
+    }
+
+    // Always return the order
+    // Frontend will call POST /api/payment/create-order next if paymentMethod = "online"
+    return res.status(201).json(
+      new ApiResponse(201, order, "Order placed successfully")
+    );
+  } catch (err) {
+    await rollbackReservedStock(reservedItems);
+    throw err;
   }
-
-  // Just create DB order — no Razorpay here
-  const order = await createOrderWithRetry({
-    user: req.user._id,
-    orderItems,
-    totalAmount,
-    deliveryAddress,
-    city,
-    phoneNumber,
-    paymentMethod,
-    paymentStatus: "pending"
-  });
-
-  // Only clear the cart if this order actually came from the cart —
-  // a Buy Now purchase never touched it, so there's nothing to clear.
-  if (!buyNow && cart) {
-    cart.items = [];
-    await cart.save();
-  }
-
-  // Always return the order
-  // Frontend will call POST /api/payment/create-order next if paymentMethod = "online"
-  return res.status(201).json(
-    new ApiResponse(201, order, "Order placed successfully")
-  );
 });
 
 /* ---------------- GET USER ORDERS ---------------- */
 const getUserOrders = asyncHandler(async (req, res) => {
+  const { limit, skip } = parsePagination(req.query, 100, 300);
   const orders = await Order.find({ user: req.user._id })
     .select("-createdByAdmin") // ✅ admin-only field hidden from customer-facing response
     .populate("orderItems.product")
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   if (!orders.length) {
     return res.status(200).json(new ApiResponse(200, [], "No orders found"));
@@ -197,13 +240,30 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid order status");
   }
 
-  const order = await Order.findByIdAndUpdate(
-    orderId,
-    { orderStatus: status },
-    { new: true }
-  );
-
+  const order = await Order.findById(orderId);
   if (!order) throw new ApiError(404, "Order not found");
+
+  if (order.orderStatus === "cancelled") {
+    throw new ApiError(400, "Cannot change status of a cancelled order");
+  }
+
+  if (["failed", "refund_initiated", "refund_completed"].includes(order.paymentStatus)) {
+    throw new ApiError(
+      400,
+      `Cannot update order status when payment status is ${order.paymentStatus}`
+    );
+  }
+
+  if (
+    order.paymentMethod === "online" &&
+    order.paymentStatus !== "paid" &&
+    ["shipped", "delivered"].includes(status)
+  ) {
+    throw new ApiError(400, "Online order must be paid before marking as shipped or delivered");
+  }
+
+  order.orderStatus = status;
+  await order.save();
 
   return res.status(200).json(
     new ApiResponse(200, order, "Order status updated successfully")
@@ -262,7 +322,10 @@ const deleteOrder = asyncHandler(async (req, res) => {
   const order = await Order.findById(orderId);
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (order.user.toString() !== req.user._id.toString()) {
+  if (
+    req.user.role !== "admin" &&
+    (!order.user || order.user.toString() !== req.user._id.toString())
+  ) {
     throw new ApiError(403, "Unauthorized to delete this order");
   }
 
@@ -297,7 +360,7 @@ const updatePaymentStatus = asyncHandler(async (req, res) => {
   const order = await Order.findById(orderId);
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (paymentStatus === "failed") {
+  if (paymentStatus === "failed" && order.orderStatus !== "cancelled" && order.paymentStatus !== "failed") {
     for (const item of order.orderItems) {
       await Product.updateOne(
         { _id: item.product, "sizes.size": item.size },
@@ -318,10 +381,14 @@ const updatePaymentStatus = asyncHandler(async (req, res) => {
 
 /* ---------------- GET ALL ORDERS — Admin only ---------------- */
 const getAllOrders = asyncHandler(async (req, res) => {
+  const { limit, skip } = parsePagination(req.query, 200, 500);
   const orders = await Order.find()
     .populate("orderItems.product")
     .populate("user", "username email mobileNumber")
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return res.status(200).json(
     new ApiResponse(200, orders, "All orders fetched successfully")
@@ -333,7 +400,8 @@ const getOrderByIdAdmin = asyncHandler(async (req, res) => {
 
   const order = await Order.findById(orderId)
     .populate("orderItems.product")
-    .populate("user", "username email mobileNumber");
+    .populate("user", "username email mobileNumber")
+    .lean();
 
   if (!order) throw new ApiError(404, "Order not found");
 
@@ -343,30 +411,34 @@ const getOrderByIdAdmin = asyncHandler(async (req, res) => {
 });
 
 const getOrdersGroupedAdmin = asyncHandler(async (req, res) => {
+  const { limit, skip } = parsePagination(req.query, 300, 1000);
   const orders = await Order.find()
     .populate("orderItems.product")
     .populate("user", "username email mobileNumber")
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   // Normalize so we only ever compare against known-good values.
-  // Anything that isn't exactly "paid" (unpaid, failed, refunded, missing, null) counts as "not paid".
+  // Order has no separate refundStatus field — refund state lives inside paymentStatus
+  // ("refund_initiated" / "refund_completed"). Matches countPendingOrders & getTotalPendingOrders.
   const isPaid = (o) => o.paymentStatus === "paid";
-  const isRefundComplete = (o) => o.refundStatus === "complete";
+  const needsRefund = (o) => ["paid", "refund_initiated"].includes(o.paymentStatus);
 
   /**
    * Business rule (explicit truth table):
    *
-   * orderStatus   | paymentStatus | refundStatus   | bucket
-   * --------------|---------------|----------------|----------
-   * placed        | any           | n/a            | active
-   * processing    | any           | n/a            | active
-   * shipped       | any           | n/a            | active
-   * delivered     | paid          | n/a            | completed
-   * delivered     | not paid      | n/a            | active   (delivered but payment/COD not settled)
-   * cancelled     | paid          | complete        | completed (refunded)
-   * cancelled     | paid          | pending/none    | active   (refund still owed)
-   * cancelled     | not paid      | any             | completed (nothing to refund)
-   * <unknown/missing orderStatus> | any | any        | active   (fail-safe, flagged)
+   * orderStatus   | paymentStatus                              | bucket
+   * --------------|--------------------------------------------|----------
+   * placed        | any                                        | active
+   * processing    | any                                        | active
+   * shipped       | any                                        | active
+   * delivered     | paid                                       | completed
+   * delivered     | not paid                                   | active   (delivered but payment/COD not settled)
+   * cancelled     | paid / refund_initiated                    | active   (refund owed / in progress)
+   * cancelled     | pending / failed / refund_completed        | completed (nothing left to refund)
+   * <unknown/missing orderStatus> | any                        | active   (fail-safe, flagged)
    */
   const classify = (o) => {
     switch (o.orderStatus) {
@@ -374,8 +446,7 @@ const getOrdersGroupedAdmin = asyncHandler(async (req, res) => {
         return isPaid(o) ? "completed" : "active";
 
       case "cancelled":
-        if (!isPaid(o)) return "completed"; // never paid, no refund owed
-        return isRefundComplete(o) ? "completed" : "active";
+        return needsRefund(o) ? "active" : "completed";
 
       case "placed":
       case "processing":
@@ -405,10 +476,14 @@ const getOrdersGroupedAdmin = asyncHandler(async (req, res) => {
 
 const getUserOrdersAdmin = asyncHandler(async (req, res) => {
   const { userId } = req.params;
+  const { limit, skip } = parsePagination(req.query, 200, 500);
 
   const orders = await Order.find({ user: userId })
     .populate("orderItems.product")
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return res.status(200).json(
     new ApiResponse(200, orders, "User orders fetched successfully")
@@ -452,51 +527,65 @@ const createOrderAdmin = asyncHandler(async (req, res) => {
 
   let computedTotal = 0;
   const finalOrderItems = [];
+  const reservedItems = [];
 
-  for (const item of orderItems) {
-    const { product: productId, size, quantity, price } = item;
+  try {
+    for (const item of orderItems) {
+      const { product: productId, size, quantity, price } = item;
 
-    if (!productId || !size || !quantity || price == null) {
-      throw new ApiError(400, "Each order item requires product, size, quantity and price");
+      if (!productId || !size || quantity === undefined || price == null) {
+        throw new ApiError(400, "Each order item requires product, size, quantity and price");
+      }
+
+      const qty = Number(quantity);
+      if (!Number.isInteger(qty) || qty < 1) {
+        throw new ApiError(400, "Item quantity must be a positive integer");
+      }
+
+      const safePrice = Number(price);
+      if (!Number.isFinite(safePrice) || safePrice < 0) {
+        throw new ApiError(400, "Item price must be a non-negative number");
+      }
+
+      const product = await Product.findById(productId);
+      if (!product) throw new ApiError(404, `Product not found: ${productId}`);
+
+      const sizeData = product.sizes.find(s => s.size === size);
+      if (!sizeData) throw new ApiError(400, `Size not available for ${product.name}`);
+      if (sizeData.stock < qty) {
+        throw new ApiError(400, `${product.name} (${size}) only has ${sizeData.stock} items left`);
+      }
+
+      await reserveStock(product._id, size, qty, product.name);
+      reservedItems.push({ product: product._id, size, quantity: qty });
+
+      computedTotal += safePrice * qty;
+      finalOrderItems.push({ product: product._id, quantity: qty, price: safePrice, size });
     }
 
-    const product = await Product.findById(productId);
-    if (!product) throw new ApiError(404, `Product not found: ${productId}`);
+    const order = await createOrderWithRetry({
+      user: null,
+      customerName,
+      email: email || null,
+      orderItems: finalOrderItems,
+      totalAmount: totalAmount != null ? totalAmount : computedTotal,
+      deliveryAddress,
+      city,
+      pincode: pincode || null,
+      phoneNumber: mobileNumber,
+      paymentMethod,
+      paymentStatus: finalPaymentStatus,
+      orderStatus: finalOrderStatus,
+      createdByAdmin: true,
+    });
 
-    const sizeData = product.sizes.find(s => s.size === size);
-    if (!sizeData) throw new ApiError(400, `Size not available for ${product.name}`);
-    if (sizeData.stock < quantity) {
-      throw new ApiError(400, `${product.name} (${size}) only has ${sizeData.stock} items left`);
-    }
-
-    computedTotal += price * quantity;
-    finalOrderItems.push({ product: product._id, quantity, price, size });
-
-    await Product.updateOne(
-      { _id: product._id, "sizes.size": size },
-      { $inc: { "sizes.$.stock": -quantity } }
+    return res.status(201).json(
+      new ApiResponse(201, order, "Order created successfully by admin")
     );
+  } catch (err) {
+    await rollbackReservedStock(reservedItems);
+    throw err;
   }
-
-  const order = await createOrderWithRetry({
-    user: null,
-    customerName,
-    email: email || null,
-    orderItems: finalOrderItems,
-    totalAmount: totalAmount != null ? totalAmount : computedTotal,
-    deliveryAddress,
-    city,
-    pincode: pincode || null,
-    phoneNumber: mobileNumber,
-    paymentMethod,
-    paymentStatus: finalPaymentStatus,
-    orderStatus: finalOrderStatus,
-    createdByAdmin: true,
-  });
-
-  return res.status(201).json(
-    new ApiResponse(201, order, "Order created successfully by admin")
-  );
 });
 
 /* ---------------- CANCEL ORDER — Admin only (no ownership check) ---------------- */

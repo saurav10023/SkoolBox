@@ -32,6 +32,7 @@ import { upload } from "../middlewares/multer.middleware.js";
 import { verifyjwt } from "../middlewares/auth.middleware.js";
 import { verifyAdmin } from "../middlewares/authAdmin.middleware.js";
 import { verifyFirebaseToken } from "../middlewares/firebaseAuth.middleware.js";
+import { authLimiter, otpAuthLimiter } from "../middlewares/rateLimiting.middleware.js";
 
 const router = Router();
 
@@ -48,12 +49,14 @@ const router = Router();
 
 router.post(
     "/verify-mobile",
+    otpAuthLimiter,
     verifyFirebaseToken,
     verifyMobileOTP
 );
 
 router.post(
     "/register",
+    otpAuthLimiter,
     upload.fields([{ name: "avatar", maxCount: 1 }]),
     verifyFirebaseToken,
     registerUser
@@ -68,13 +71,13 @@ router.post(
 // router.post("/verify-registration-otp", verifyRegistrationOTP);
 
 // LOGIN
-router.post("/login", loginUser);
+router.post("/login", authLimiter, loginUser);
 
 // LOGOUT
 router.post("/logout", verifyjwt, logoutUser);
 
 // REFRESH TOKEN
-router.post("/refresh-token", refreshAccessToken);
+router.post("/refresh-token", authLimiter, refreshAccessToken);
 
 
 /* ===================================================== */
@@ -113,13 +116,13 @@ router.delete("/addresses/:addressId", verifyjwt, deleteAddress);
 /* ===================================================== */
 
 // STEP 1: request OTP
-router.post("/request-password-reset",verifyFirebaseToken, requestPasswordReset);
+router.post("/request-password-reset", otpAuthLimiter, verifyFirebaseToken, requestPasswordReset);
 
 // STEP 2: verify OTP
 // router.post("/verify-otp", verifyOtp);
 
 // STEP 3: reset password
-router.post("/reset-password", verifyFirebaseToken , resetPassword);
+router.post("/reset-password", otpAuthLimiter, verifyFirebaseToken , resetPassword);
 
 
 /* ===================================================== */

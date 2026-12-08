@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { createElement, useEffect, useMemo, useState } from "react";
 import {
   ShoppingBag, Package, Users, TrendingUp, TrendingDown, Clock, Ban,
   AlertTriangle, Crown, ChevronRight, BarChart3, Ruler, RefreshCw,
@@ -89,7 +89,7 @@ const relativeDate = (dateStr) => {
   return new Date(dateStr).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 };
 
-const CATEGORY_COLORS = { socks: "#6366F1", bags: "#F59E0B", stationery: "#14B8A6" };
+const CATEGORY_COLORS = { socks: "#6366F1", bag: "#F59E0B", bags: "#F59E0B", uniform: "#2563EB", stationery: "#14B8A6" };
 const categoryColor = (cat) => CATEGORY_COLORS[cat?.toLowerCase()] || "#94A3B8";
 
 // Accent colours as "r,g,b" so each card can tint its glass via --c
@@ -131,9 +131,9 @@ const SectionLabel = ({ children }) => (
   <p className="text-xs font-semibold text-gray-500 mb-2.5 px-1">{children}</p>
 );
 
-const Chip = ({ icon: Icon, accent = "gray", size = "md" }) => (
+const Chip = ({ icon, accent = "gray", size = "md" }) => (
   <span className={`db-chip ${size === "lg" ? "db-chip--lg" : size === "sm" ? "db-chip--sm" : ""}`} style={{ "--c": ACCENT[accent] }}>
-    <Icon size={size === "sm" ? 14 : 16} />
+    {createElement(icon, { size: size === "sm" ? 14 : 16 })}
   </span>
 );
 
@@ -150,9 +150,9 @@ const CardHeader = ({ icon, accent, title, subtitle, right }) => (
   </div>
 );
 
-const CardEmptyState = ({ icon: Icon = BarChart3, label = "Nothing to show yet", height = 200 }) => (
+const CardEmptyState = ({ icon = BarChart3, label = "Nothing to show yet", height = 200 }) => (
   <div className="flex flex-col items-center justify-center gap-2 text-center" style={{ height }}>
-    <span className="db-chip db-chip--lg" style={{ "--c": ACCENT.gray }}><Icon size={18} /></span>
+    <span className="db-chip db-chip--lg" style={{ "--c": ACCENT.gray }}>{createElement(icon, { size: 18 })}</span>
     <p className="text-xs text-gray-400 font-medium max-w-[220px]">{label}</p>
   </div>
 );
@@ -249,13 +249,13 @@ const RevenueTrendCard = ({ data = [] }) => {
   const totalRevenue = data.reduce((a, d) => a + d.revenue, 0);
   const totalOrders = data.reduce((a, d) => a + d.orderCount, 0);
   const aov = totalOrders ? Math.round(totalRevenue / totalOrders) : 0;
-  const growth = useMemo(() => {
-    if (data.length < 4) return null;
+  let growth = null;
+  if (data.length >= 4) {
     const half = Math.floor(data.length / 2);
     const prior = data.slice(0, half).reduce((a, d) => a + d.revenue, 0);
     const recent = data.slice(half).reduce((a, d) => a + d.revenue, 0);
-    return prior ? Math.round(((recent - prior) / prior) * 100) : null;
-  }, [data]);
+    growth = prior ? Math.round(((recent - prior) / prior) * 100) : null;
+  }
 
   return (
     <div className="db-card rounded-3xl p-4 sm:p-6">
@@ -309,7 +309,7 @@ const RevenueTrendCard = ({ data = [] }) => {
 
 const CategoryRevenueCard = ({ data = [] }) => (
   <div className="db-card rounded-3xl p-4 sm:p-5">
-    <CardHeader icon={Package} accent="indigo" title="Revenue by category" subtitle="Socks, bags and stationery" />
+    <CardHeader icon={Package} accent="indigo" title="Revenue by category" subtitle="Uniforms, bags, socks and stationery" />
     {data.length === 0 ? (
       <CardEmptyState icon={Package} label="No category revenue yet — sales will appear here once orders come in" />
     ) : (

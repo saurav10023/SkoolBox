@@ -11,15 +11,21 @@ export const verifyjwt = asyncHandler( async (req , res , next) => {
         }
     
         const decodedToken = jwt.verify(token , process.env.ACCESS_TOKEN_SECRET);
-        const user = await User.findById(decodedToken?._id).select("-password -refreshToken")
+        const user = await User.findById(decodedToken?._id).select("-password -refreshToken").lean()
     
         if(!user){
             // frontend
             throw new ApiError(401 , "Invalid Access Token");
         }
+        if (user.isBlocked) {
+            throw new ApiError(403, "User account is blocked");
+        }
         req.user = user ;
         next()
     } catch (error) {
+        if (error instanceof ApiError) {
+            throw error;
+        }
         throw new ApiError(401 , error?.message || "Invalid Access Token")
     }
     

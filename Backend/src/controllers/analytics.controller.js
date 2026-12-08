@@ -212,7 +212,9 @@ const getStockOutRisk = asyncHandler(async (req, res) => {
     salesVelocity.map(v => [`${v._id.product}_${v._id.size}`, v.unitsSold])
   );
 
-  const products = await Product.find({ isAvailable: true }).lean();
+  const products = await Product.find({ isAvailable: true })
+    .select("name category sizes isAvailable")
+    .lean();
 
   const atRisk = [];
 

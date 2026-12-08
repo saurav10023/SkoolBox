@@ -1,25 +1,32 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import App from './App.jsx'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import Layout from './Layout.jsx'
 import Home from './Home/Home.jsx'
-import UniformDetail from './Home/UniformDetails.jsx'
-import BagDetail from './Home/BagDetails.jsx'
-import Login from './pages/Login.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
-import Register from './pages/Register.jsx'
-import Profile from './pages/Profile.jsx'
-import Cart from './pages/Cart.jsx'
 import { CartProvider } from './context/CartContext.jsx'
-import AdminDashboard from './pages/Admin.jsx'
-import ProductView from './Home/ProductView.jsx'
-import ForgotPassword from './pages/ForgetPassword.jsx'
-import Checkout from './pages/Checkout.jsx'
-import OrderDetail from './pages/OrderDetails.jsx'
-import Products from './pages/Products.jsx'
 
+const Login = lazy(() => import('./pages/Login.jsx'))
+const Register = lazy(() => import('./pages/Register.jsx'))
+const Profile = lazy(() => import('./pages/Profile.jsx'))
+const Cart = lazy(() => import('./pages/Cart.jsx'))
+const AdminDashboard = lazy(() => import('./pages/Admin.jsx'))
+const ProductView = lazy(() => import('./Home/ProductView.jsx'))
+const ForgotPassword = lazy(() => import('./pages/ForgetPassword.jsx'))
+const Checkout = lazy(() => import('./pages/Checkout.jsx'))
+const OrderDetail = lazy(() => import('./pages/OrderDetails.jsx'))
+const Products = lazy(() => import('./pages/Products.jsx'))
+
+const PageLoader = (
+  <div className="min-h-[60vh] flex items-center justify-center">
+    <div className="w-7 h-7 rounded-full border-2 border-blue-600 border-t-transparent animate-spin" aria-label="Loading page" />
+  </div>
+)
+
+const withSuspense = (element) => (
+  <Suspense fallback={PageLoader}>{element}</Suspense>
+)
 
 const router = createBrowserRouter([
     {
@@ -27,29 +34,26 @@ const router = createBrowserRouter([
       element:<Layout/>,
       children: [
         {index:true , element:<Home/>},
-        {path:"/login" , element:<Login/>},
-        {path:"/register",element:<Register/>},
-        {path:"/profile", element:<Profile/>},
-        {path:"cart" , element:<Cart/>},
-        {path:"/admin",element:<AdminDashboard/>},
-        {path:"/products/:id"  ,element:<ProductView/>},
-        {path:"/forgotpassword",element:<ForgotPassword/>},
-        {path:"/checkout" , element:<Checkout/>},
-        {path:"/orders/:id",element:<OrderDetail/>},
-        {path:"/products",element:<Products/>}
-
+        {path:"/login" , element: withSuspense(<Login/>)},
+        {path:"/register", element: withSuspense(<Register/>)},
+        {path:"/profile", element: withSuspense(<Profile/>)},
+        {path:"cart" , element: withSuspense(<Cart/>)},
+        {path:"/admin", element: withSuspense(<AdminDashboard/>)},
+        {path:"/products/:id" , element: withSuspense(<ProductView/>)},
+        {path:"/forgotpassword", element: withSuspense(<ForgotPassword/>)},
+        {path:"/checkout" , element: withSuspense(<Checkout/>)},
+        {path:"/orders/:id", element: withSuspense(<OrderDetail/>)},
+        {path:"/products", element: withSuspense(<Products/>)}
       ]
     }
   ])
 
 createRoot(document.getElementById('root')).render(
-
   <StrictMode>
     <AuthProvider>
       <CartProvider>
-        <RouterProvider router ={router}/>
+        <RouterProvider router={router}/>
       </CartProvider>
-      
     </AuthProvider>
   </StrictMode>,
 )

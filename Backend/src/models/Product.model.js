@@ -15,7 +15,6 @@ const productSchema = new Schema(
     category:{
         type:String,
         required:true,
-        required:true,
         trim:true
     },
 
@@ -53,5 +52,9 @@ const productSchema = new Schema(
 {
     timestamps:true
 });
+
+productSchema.index({ category: 1, isAvailable: 1, createdAt: -1 });
+productSchema.index({ isAvailable: 1, createdAt: -1 });
+productSchema.index({ name: 1 });
 
 export const Product = mongoose.model("Product", productSchema);

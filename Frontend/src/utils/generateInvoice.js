@@ -1,5 +1,5 @@
 import jsPDF from "jspdf";
-import logo from "../assets/logo.png";
+import logo from "../assets/logo.webp";
 
 // Same logo import used in the Navbar/Footer. If your logo lives somewhere
 // else, change this import path — or pass a data URL / URL directly into

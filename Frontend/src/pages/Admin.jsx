@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import API from "../api/axios";
@@ -13,7 +13,7 @@ import UsersTab from "../Admin/UsersTab";
 import Toast from "../Admin/Toast";
 
 export default function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("overview");
   const [stats, setStats] = useState({});
@@ -23,12 +23,13 @@ export default function AdminDashboard() {
   const tabRefs = useRef({});
 
   useEffect(() => {
+    if (authLoading) return;
     if (!user) { navigate("/login"); return; }
     if (user.role !== "admin") { navigate("/"); return; }
     fetchStats();
     const interval = setInterval(fetchStats, 30000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user, authLoading, navigate]);
 
   useEffect(() => {
     const el = tabRefs.current[activeTab];
@@ -62,10 +63,10 @@ export default function AdminDashboard() {
     }
   };
 
-  const showToast = (msg, type = "success") => {
+  const showToast = useCallback((msg, type = "success") => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3500);
-  };
+  }, []);
 
   const pendingCount = Number(stats.pendingOrders) || 0;
   const activeLabel = TABS.find((t) => t.id === activeTab)?.label ?? "";
@@ -91,7 +92,7 @@ export default function AdminDashboard() {
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {TABS.map(({ id, label, icon: Icon }) => {
+          {TABS.map(({ id, label, icon }) => {
             const showBadge = id === "orders" && pendingCount > 0;
             const isActive = activeTab === id;
             return (
@@ -104,7 +105,7 @@ export default function AdminDashboard() {
                     ? "glass-nav-active text-blue-700"
                     : "text-gray-500 hover:bg-white/50 hover:text-gray-800"}`}
               >
-                <Icon size={17} className="shrink-0" />
+                {createElement(icon, { size: 17, className: "shrink-0" })}
                 <span className="flex-1 text-left">{label}</span>
                 {showBadge && (
                   <span
@@ -168,7 +169,7 @@ export default function AdminDashboard() {
               className="flex gap-1 glass-tabtrack rounded-2xl p-1.5 overflow-x-auto scroll-smooth snap-x snap-proximity
                 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {TABS.map(({ id, label, icon: Icon }) => {
+              {TABS.map(({ id, label, icon }) => {
                 const showBadge = id === "orders" && pendingCount > 0;
                 const isActive = activeTab === id;
                 return (
@@ -183,10 +184,10 @@ export default function AdminDashboard() {
                         ? "glass-tab-active text-blue-700"
                         : "text-gray-500 hover:text-gray-700"}`}
                   >
-                    <Icon
-                      size={15}
-                      className={`shrink-0 transition-transform duration-200 ${isActive ? "scale-110" : ""}`}
-                    />
+                    {createElement(icon, {
+                      size: 15,
+                      className: `shrink-0 transition-transform duration-200 ${isActive ? "scale-110" : ""}`,
+                    })}
                     {label}
                     {showBadge && (
                       <span

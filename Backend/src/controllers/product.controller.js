@@ -3,6 +3,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { uploadOnCloudinary } from "../utils/cloudinary.js";
+import { parsePagination } from "../utils/pagination.js";
 
 /* ---------------- CREATE PRODUCT ---------------- */
 const createProduct = asyncHandler(async (req, res) => {
@@ -45,12 +46,17 @@ const createProduct = asyncHandler(async (req, res) => {
 /* ---------------- GET ALL PRODUCTS ---------------- */
 const getAllProducts = asyncHandler(async (req, res) => {
   const { category, available } = req.query;
+  const { limit, skip } = parsePagination(req.query, 200, 500);
 
   const filter = {};
   if (category) filter.category = category;
   if (available !== undefined) filter.isAvailable = available === "true";
 
-  const products = await Product.find(filter).sort({ createdAt: -1 });
+  const products = await Product.find(filter)
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return res.status(200).json(new ApiResponse(200, products, "Products fetched successfully"));
 });
@@ -59,7 +65,7 @@ const getAllProducts = asyncHandler(async (req, res) => {
 const getProductById = asyncHandler(async (req, res) => {
   const { productId } = req.params;
 
-  const product = await Product.findById(productId);
+  const product = await Product.findById(productId).lean();
   if (!product) throw new ApiError(404, "Product not found");
 
   return res.status(200).json(new ApiResponse(200, product, "Product fetched successfully"));
@@ -69,42 +75,74 @@ const getProductById = asyncHandler(async (req, res) => {
 const getProductByCategory = asyncHandler(async (req, res) => {
   const { category } = req.params;
   if (!category) throw new ApiError(400, "Category is required");
+  const { limit, skip } = parsePagination(req.query, 200, 500);
 
-  const products = await Product.find({ category });
+  const products = await Product.find({ category })
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
   if (!products.length) throw new ApiError(404, "No products found in this category");
 
   return res.status(200).json(new ApiResponse(200, products, "Products fetched successfully"));
 });
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /* ---------------- UPDATE PRODUCT ---------------- */
 const updateProduct = asyncHandler(async (req, res) => {
   const { productId } = req.params;
-  const updateData = { ...req.body };
+  const { name, description, category, sizes, isAvailable, existingImages } = req.body;
+  const updateData = {};
 
-  if (updateData.sizes) {
+  if (name !== undefined) updateData.name = name;
+  if (description !== undefined) updateData.description = description;
+  if (category !== undefined) updateData.category = category;
+
+  if (sizes !== undefined) {
     try {
-      updateData.sizes = JSON.parse(updateData.sizes);
-      if (!Array.isArray(updateData.sizes)) throw new Error();
+      const parsedSizes = typeof sizes === "string" ? JSON.parse(sizes) : sizes;
+      if (!Array.isArray(parsedSizes) || parsedSizes.length === 0) throw new Error();
+      updateData.sizes = parsedSizes;
     } catch (err) {
-      throw new ApiError(400, "Sizes must be a valid JSON array");
+      throw new ApiError(400, "Sizes must be a non-empty valid JSON array");
     }
   }
 
+  let keptImages;
+  if (existingImages !== undefined) {
+    try {
+      const parsed = typeof existingImages === "string" ? JSON.parse(existingImages) : existingImages;
+      if (!Array.isArray(parsed) || !parsed.every((u) => typeof u === "string")) throw new Error();
+      keptImages = parsed;
+    } catch {
+      throw new ApiError(400, "existingImages must be a valid JSON array of image URLs");
+    }
+  }
+
+  const uploadedUrls = [];
   if (req.files && req.files.length > 0) {
-    const imageUrls = [];
     for (const file of req.files) {
       const uploaded = await uploadOnCloudinary(file.path);
-      if (uploaded?.url) imageUrls.push(uploaded.url);
+      if (uploaded?.url) uploadedUrls.push(uploaded.url);
     }
-    updateData.images = imageUrls;
+  }
+
+  if (keptImages !== undefined) {
+    updateData.images = [...keptImages, ...uploadedUrls].slice(0, 5);
+  } else if (uploadedUrls.length > 0) {
+    updateData.images = uploadedUrls;
   }
 
   // Fixed: "false" string now correctly becomes false
-  if (updateData.isAvailable !== undefined) {
-    updateData.isAvailable = updateData.isAvailable === "true" || updateData.isAvailable === true;
+  if (isAvailable !== undefined) {
+    updateData.isAvailable = isAvailable === "true" || isAvailable === true;
   }
 
-  const product = await Product.findByIdAndUpdate(productId, updateData, { new: true });
+  const product = await Product.findByIdAndUpdate(productId, updateData, {
+    new: true,
+    runValidators: true,
+  });
   if (!product) throw new ApiError(404, "Product not found");
 
   return res.status(200).json(new ApiResponse(200, product, "Product updated successfully"));
@@ -176,7 +214,7 @@ const filterProducts = asyncHandler(async (req, res) => {
 
   // Partial, case-insensitive match on name (covers your "set" use case)
   if (name) {
-    filter.name = { $regex: name.trim(), $options: "i" };
+    filter.name = { $regex: escapeRegex(name.trim()), $options: "i" };
   }
 
   if (category) {
@@ -209,10 +247,12 @@ const filterProducts = asyncHandler(async (req, res) => {
   if (sort === "priceDesc") sortQuery = { "sizes.price": -1 };
   if (sort === "oldest") sortQuery = { createdAt: 1 };
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const pageNum = Math.max(1, Number(page) || 1);
+  const limitNum = Math.min(100, Math.max(1, Number(limit) || 20));
+  const skip = (pageNum - 1) * limitNum;
 
   const [products, total] = await Promise.all([
-    Product.find(filter).sort(sortQuery).skip(skip).limit(Number(limit)),
+    Product.find(filter).sort(sortQuery).skip(skip).limit(limitNum),
     Product.countDocuments(filter),
   ]);
 
@@ -220,8 +260,8 @@ const filterProducts = asyncHandler(async (req, res) => {
     new ApiResponse(200, {
       products,
       total,
-      page: Number(page),
-      totalPages: Math.ceil(total / Number(limit)),
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum),
     }, "Products filtered successfully")
   );
 });

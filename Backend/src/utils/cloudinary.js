@@ -21,8 +21,12 @@ const uploadOnCloudinary = async (localFilePath)=>{
         return response ;
     }
     catch(error){
-        fs.unlinkSync(localFilePath) // remove the locally saved temprory file asupload failed 
         return null ;
+    }
+    finally{
+        if (localFilePath && fs.existsSync(localFilePath)) {
+            fs.unlinkSync(localFilePath);
+        }
     }
 }
 

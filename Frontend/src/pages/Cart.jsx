@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import {
   ShoppingBag, Trash2, Plus, Minus, AlertCircle,
@@ -120,10 +120,26 @@ const GlassStyles = () => (
   `}</style>
 );
 
-const useFadeIn = (count) => {
-  const refs = useRef([]);
-  refs.current = [];
-  const addRef = (el) => { if (el && !refs.current.includes(el)) refs.current.push(el); };
+const Background = () => (
+  <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10">
+    <div
+      className="blob-a absolute -top-24 -left-24 w-80 h-80 rounded-full opacity-40 blur-3xl"
+      style={{ background: "#3B82F6" }}
+    />
+    <div
+      className="blob-b absolute top-1/3 -right-32 w-96 h-96 rounded-full opacity-30 blur-3xl"
+      style={{ background: "#2563EB" }}
+    />
+    <div
+      className="blob-c absolute -bottom-24 left-1/4 w-72 h-72 rounded-full opacity-30 blur-3xl"
+      style={{ background: "#1D4ED8" }}
+    />
+  </div>
+);
+
+const useFadeIn = () => {
+  const observerRef = useRef(null);
+  const elementsRef = useRef(new Set());
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -137,15 +153,23 @@ const useFadeIn = (count) => {
       },
       { threshold: 0.1 }
     );
-    refs.current.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, [count]);
+    observerRef.current = observer;
+    elementsRef.current.forEach((el) => observer.observe(el));
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, []);
 
-  return addRef;
+  return useCallback((el) => {
+    if (!el) return;
+    elementsRef.current.add(el);
+    if (observerRef.current) observerRef.current.observe(el);
+  }, []);
 };
 
 const Cart = () => {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
   const {
@@ -164,8 +188,8 @@ const Cart = () => {
   const [actionError, setActionError] = useState("");
 
   useEffect(() => {
-    if (!user) navigate("/login");
-  }, [user]);
+    if (!authLoading && !user) navigate("/login");
+  }, [user, authLoading, navigate]);
 
   const handleUpdateQuantity = async (productId, size, quantity) => {
     const key = `${productId}-${size}`;
@@ -194,24 +218,7 @@ const Cart = () => {
   };
 
   const isEmpty = !cart || cart.items?.length === 0;
-  const addFadeRef = useFadeIn((cart?.items?.length || 0) + 2);
-
-  const Background = () => (
-    <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10">
-      <div
-        className="blob-a absolute -top-24 -left-24 w-80 h-80 rounded-full opacity-40 blur-3xl"
-        style={{ background: "#3B82F6" }}
-      />
-      <div
-        className="blob-b absolute top-1/3 -right-32 w-96 h-96 rounded-full opacity-30 blur-3xl"
-        style={{ background: "#2563EB" }}
-      />
-      <div
-        className="blob-c absolute -bottom-24 left-1/4 w-72 h-72 rounded-full opacity-30 blur-3xl"
-        style={{ background: "#1D4ED8" }}
-      />
-    </div>
-  );
+  const addFadeRef = useFadeIn();
 
   // Loading skeleton
   if (loading) {

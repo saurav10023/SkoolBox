@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { createElement, useEffect, useRef } from "react";
 import { ArrowRight, ShoppingBag, Star, Shirt, Backpack, PenLine, Footprints, ShieldCheck } from "lucide-react";
 import { Link } from "react-router-dom";
-import hero from "../images/hero.png";
+import hero from "../images/hero.webp";
 
 const categories = [
   { label: "Uniforms",   icon: Shirt,      id: "uniform" },
@@ -78,11 +78,11 @@ const Hero = () => {
 
             {/* Wave strip — liquid glass product icons bobbing in sequence, each one is a real link to its page */}
             <div data-reveal className="reveal flex items-end justify-center md:justify-start gap-3 sm:gap-4">
-              {waveIcons.map(({ icon: Icon, id, label, to }, i) => {
+              {waveIcons.map(({ icon, id, label, to }, i) => {
                 const badgeInner = (
                   <>
                     <span className="wave-badge glass-shine flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl">
-                      <Icon size={19} className="text-blue-700" strokeWidth={2.1} />
+                      {createElement(icon, { size: 19, className: "text-blue-700", strokeWidth: 2.1 })}
                     </span>
                     <span className="wave-badge-shadow" />
                   </>
@@ -176,6 +176,8 @@ const Hero = () => {
                 <img
                   src={hero}
                   alt="School essentials"
+                  fetchPriority="high"
+                  decoding="async"
                   className="w-full h-64 sm:h-72 md:h-[380px] object-cover transition-transform duration-700 ease-out group-hover/photo:scale-[1.04]"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-blue-950/35 via-transparent to-transparent" />
@@ -223,14 +225,14 @@ const Hero = () => {
           }}
         >
           <div className="marquee-track flex items-stretch w-max motion-safe:animate-marquee">
-            {[...categories, ...categories, ...categories].map(({ label, icon: Icon, id }, i) => (
+            {[...categories, ...categories, ...categories].map(({ label, icon, id }, i) => (
               <div key={`${label}-${i}`} className="flex items-stretch shrink-0">
                 <button
                   onClick={() => scrollToSection(id)}
                   className="group flex items-center gap-3 px-7 text-white whitespace-nowrap"
                 >
                   <span className="rail-icon-chip flex items-center justify-center w-8 h-8 rounded-full transition-colors duration-200">
-                    <Icon size={15} strokeWidth={2.25} className="text-white group-hover:text-blue-900 transition-colors duration-200" />
+                    {createElement(icon, { size: 15, strokeWidth: 2.25, className: "text-white group-hover:text-blue-900 transition-colors duration-200" })}
                   </span>
                   <span className="text-[13px] font-bold uppercase tracking-[0.12em] text-blue-50 group-hover:text-amber-300 transition-colors duration-200">
                     {label}

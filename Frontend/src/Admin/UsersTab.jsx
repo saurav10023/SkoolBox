@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Users, ShieldCheck, UserPlus, X, Loader2, AlertCircle,
   Eye, EyeOff, Ban, ShieldOff, RefreshCw, Trash2, Receipt,
@@ -44,7 +44,19 @@ const UsersTab = ({ showToast }) => {
   const isMobileValid = /^[0-9]{10}$/.test(createData.mobileNumber);
   const isSearching = searchQuery.trim().length > 0;
 
-  useEffect(() => { fetchAll(); }, []);
+  const fetchAll = useCallback(async () => {
+    try {
+      const [usersRes, adminsRes] = await Promise.all([
+        API.get("/api/v1/users/admin/users"),
+        API.get("/api/v1/users/admin/admins"),
+      ]);
+      setRegularUsers(usersRes.data.data || []);
+      setAdmins(adminsRes.data.data || []);
+    } catch { showToast("Failed to fetch users", "error"); }
+    finally { setLoading(false); }
+  }, [showToast]);
+
+  useEffect(() => { fetchAll(); }, [fetchAll]);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -72,18 +84,6 @@ const UsersTab = ({ showToast }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, view]);
 
-  const fetchAll = async () => {
-    try {
-      const [usersRes, adminsRes] = await Promise.all([
-        API.get("/api/v1/users/admin/users"),
-        API.get("/api/v1/users/admin/admins"),
-      ]);
-      setRegularUsers(usersRes.data.data || []);
-      setAdmins(adminsRes.data.data || []);
-    } catch { showToast("Failed to fetch users", "error"); }
-    finally { setLoading(false); }
-  };
-
   const updateBoth = (userId, patch) => {
     setRegularUsers(prev => prev.map(u => u._id === userId ? { ...u, ...patch } : u));
     setAdmins(prev => prev.map(u => u._id === userId ? { ...u, ...patch } : u));
@@ -103,7 +103,7 @@ const UsersTab = ({ showToast }) => {
   const handleToggleAdmin = async (userId) => {
     setToggleAdminId(userId);
     try {
-      const res = await API.patch(`/api/v1/users/admin/users/${userId}/toggle-admin`);
+      const res = await API.patch(`/api/v1/users/admin/toggle/${userId}`);
       const newRole = res.data.data.role;
 
       if (searchResults) {

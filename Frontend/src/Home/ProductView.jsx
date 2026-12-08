@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   ShoppingBag, ChevronLeft, Plus, Minus,
@@ -12,7 +12,7 @@ import API from "../api/axios";
 // format, country code included, no "+", no spaces/dashes.
 // e.g. India: "91XXXXXXXXXX" (91 + 10-digit number). A number without the
 // country code will silently produce a broken wa.me link.
-const WHATSAPP_NUMBER = "7004335880";
+const WHATSAPP_NUMBER = "917004335880";
 
 /*
   Liquid Glass — Product View
@@ -215,31 +215,36 @@ const Background = () => (
 
 const useFadeIn = () => {
   const observerRef = useRef(null);
-  if (!observerRef.current) {
-    observerRef.current = new IntersectionObserver(
+  const elementsRef = useRef(new Set());
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             entry.target.classList.add("in-view");
-            observerRef.current.unobserve(entry.target);
+            observer.unobserve(entry.target);
           }
         });
       },
       { threshold: 0.1 }
     );
-  }
-
-  useEffect(() => {
-    const observer = observerRef.current;
-    return () => observer?.disconnect();
+    observerRef.current = observer;
+    elementsRef.current.forEach((el) => observer.observe(el));
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
   }, []);
 
   // Observes immediately when an element mounts, rather than waiting on an
   // effect tied to render count — fixes elements that first appear after
   // async data (e.g. product) finishes loading.
-  const addRef = (el) => {
-    if (el) observerRef.current.observe(el);
-  };
+  const addRef = useCallback((el) => {
+    if (!el) return;
+    elementsRef.current.add(el);
+    if (observerRef.current) observerRef.current.observe(el);
+  }, []);
 
   return addRef;
 };

@@ -145,38 +145,54 @@ const Products = () => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeCategory, setActiveCategory] = useState(
-    searchParams.get("category") || "all"
-  );
+
+  const activeCategory = searchParams.get("category") || "all";
+  const searchTerm = searchParams.get("search")?.trim() || "";
 
   useEffect(() => {
-    fetchProducts(activeCategory);
-  }, [activeCategory]);
+    let ignore = false;
 
-  const fetchProducts = async (category) => {
-    setLoading(true);
-    setError("");
-    try {
-      const url = category === "all"
-        ? "/api/v1/products"
-        : `/api/v1/products?category=${category}`;
-      const res = await API.get(url);
-      setProducts(res.data.data || []);
-    } catch (err) {
-      setError(err.response?.data?.message || "Failed to load products");
-    } finally {
-      setLoading(false);
-    }
-  };
+    const fetchProducts = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        if (searchTerm) {
+          const params = new URLSearchParams({ name: searchTerm, limit: "100" });
+          if (activeCategory !== "all") params.set("category", activeCategory);
+          const res = await API.get(`/api/v1/products/filter?${params.toString()}`);
+          if (!ignore) setProducts(res.data?.data?.products || []);
+        } else {
+          const url = activeCategory === "all"
+            ? "/api/v1/products"
+            : `/api/v1/products?category=${encodeURIComponent(activeCategory)}`;
+          const res = await API.get(url);
+          if (!ignore) setProducts(res.data?.data || []);
+        }
+      } catch (err) {
+        if (!ignore) setError(err.response?.data?.message || "Failed to load products");
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    };
+
+    fetchProducts();
+    return () => { ignore = true; };
+  }, [activeCategory, searchTerm]);
 
   const handleCategoryChange = (category) => {
-    setActiveCategory(category);
-    if (category === "all") {
-      setSearchParams({});
-    } else {
-      setSearchParams({ category });
-    }
+    const next = new URLSearchParams(searchParams);
+    if (category === "all") next.delete("category");
+    else next.set("category", category);
+    setSearchParams(next);
   };
+
+  const clearSearch = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("search");
+    setSearchParams(next);
+  };
+
+  const clearAllFilters = () => setSearchParams({});
 
   const SkeletonCard = () => (
     <div className="glass-product-card rounded-2xl overflow-hidden animate-pulse">
@@ -208,7 +224,7 @@ const Products = () => {
           </div>
           <div className="flex items-baseline justify-between gap-3">
             <h1 className="lg-display text-2xl sm:text-3xl font-semibold text-gray-900 tracking-tight">
-              All Products
+              {searchTerm ? `Results for "${searchTerm}"` : "All Products"}
             </h1>
             <p className="text-xs text-gray-500 font-medium whitespace-nowrap">
               {loading ? "Loading…" : `${products.length} item${products.length !== 1 ? "s" : ""}`}
@@ -236,9 +252,17 @@ const Products = () => {
                     {cat === "all" ? "All" : cat}
                   </button>
                 ))}
-                {activeCategory !== "all" && (
+                {searchTerm && (
                   <button
-                    onClick={() => handleCategoryChange("all")}
+                    onClick={clearSearch}
+                    className="glass-chip-filter shrink-0 flex items-center gap-1 px-3 py-2 sm:py-1.5 text-xs font-bold text-blue-700 rounded-full active:scale-95"
+                  >
+                    "{searchTerm}" <X size={11} />
+                  </button>
+                )}
+                {(activeCategory !== "all" || searchTerm) && (
+                  <button
+                    onClick={clearAllFilters}
                     className="glass-chip-filter shrink-0 flex items-center gap-1 px-3 py-2 sm:py-1.5 text-xs font-bold text-red-500 hover:text-red-600 rounded-full active:scale-95"
                   >
                     <X size={11} /> Clear
@@ -270,11 +294,13 @@ const Products = () => {
                     <PackageX size={26} className="text-blue-300" />
                   </div>
                   <p className="text-gray-500 text-sm font-medium">
-                    No products found {activeCategory !== "all" && `in "${activeCategory}"`}
+                    No products found
+                    {searchTerm ? ` for "${searchTerm}"` : ""}
+                    {activeCategory !== "all" ? ` in "${activeCategory}"` : ""}
                   </p>
-                  {activeCategory !== "all" && (
+                  {(activeCategory !== "all" || searchTerm) && (
                     <button
-                      onClick={() => handleCategoryChange("all")}
+                      onClick={clearAllFilters}
                       className="text-xs font-bold text-blue-700 hover:underline"
                     >
                       View all products
@@ -287,16 +313,16 @@ const Products = () => {
                 const minPrice = product.sizes?.length
                   ? Math.min(...product.sizes.map(s => s.price))
                   : null;
-                const isOutOfStock = product.sizes?.every(s => s.stock === 0);
-                const totalStock = product.sizes?.reduce((sum, s) => sum + s.stock, 0) ?? null;
+                const isOutOfStock = !product.sizes?.length || product.sizes.every(s => Number(s.stock) <= 0);
+                const totalStock = product.sizes?.reduce((sum, s) => sum + Number(s.stock || 0), 0) ?? null;
                 const isLowStock = !isOutOfStock && totalStock !== null && totalStock <= 5;
 
                 return (
                   <Reveal key={product._id} delay={(i % 10) * 40}>
                     <div
-                      onClick={() => !isOutOfStock && navigate(`/products/${product._id}`)}
-                      className={`glass-product-card rounded-2xl overflow-hidden group
-                        ${isOutOfStock ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+                      onClick={() => navigate(`/products/${product._id}`)}
+                      className={`glass-product-card rounded-2xl overflow-hidden group cursor-pointer
+                        ${isOutOfStock ? "opacity-75" : ""}`}
                     >
                       {/* Image */}
                       <div className="relative aspect-square overflow-hidden bg-white/40">
@@ -362,10 +388,9 @@ const Products = () => {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (!isOutOfStock) navigate(`/products/${product._id}`);
+                            navigate(`/products/${product._id}`);
                           }}
-                          disabled={isOutOfStock}
-                          className="glass-shine w-full flex items-center justify-center gap-1 glass-btn-primary text-white text-xs font-bold py-2 sm:py-1.5 rounded-xl active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="glass-shine w-full flex items-center justify-center gap-1 glass-btn-primary text-white text-xs font-bold py-2 sm:py-1.5 rounded-xl active:scale-95"
                         >
                           <ShoppingBag size={11} />
                           View

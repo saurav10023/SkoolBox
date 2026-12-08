@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getTotalOrders, getTotalPendingOrders, getTotalProducts, getTotalRevenue, getTotalUsers, getUserOrdersByAdmin, registerAdmin, searchOrders, searchUsers } from "../controllers/admin.controller.js";
+import { getProductSelloutTrack, getTotalOrders, getTotalPendingOrders, getTotalProducts, getTotalRevenue, getTotalUsers, getUserOrdersByAdmin, registerAdmin, searchOrders, searchUsers } from "../controllers/admin.controller.js";
 import { verifyjwt } from "../middlewares/auth.middleware.js";
 import { verifyAdmin } from "../middlewares/authAdmin.middleware.js"; // new middleware
 import { upload } from "../middlewares/multer.middleware.js";
@@ -27,6 +27,12 @@ router.get(
   verifyjwt,
   verifyAdmin,
   getUserOrdersByAdmin
+);
+router.get(
+  "/products/:productId/sellout-track",
+  verifyjwt,
+  verifyAdmin,
+  getProductSelloutTrack
 );
 
 export default router;

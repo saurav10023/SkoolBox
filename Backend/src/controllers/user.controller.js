@@ -10,6 +10,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { OtpSession } from "../models/OtpSession.model.js";
 import { sendPasswordOTP } from "../utils/sendPasswordOtp.js";
 import { sendRegisterationOtpEmail } from "../utils/sendRegisterationOTP.js";
+import { parsePagination } from "../utils/pagination.js";
 
 /* ----------------------------------------------------- */
 /* GENERATE TOKENS */
@@ -479,34 +480,43 @@ const getCurrentUser = asyncHandler(async (req, res) => {
 const updateAccountDetails = asyncHandler(async (req, res) => {
     const { mobileNumber, username, email } = req.body;
 
-    if (!mobileNumber && !username && !email) {
+    const normalizedMobile = mobileNumber ? String(mobileNumber).trim() : undefined;
+    const normalizedUsername = username ? String(username).toLowerCase().trim() : undefined;
+    const normalizedEmail = email ? String(email).toLowerCase().trim() : undefined;
+
+    if (!normalizedMobile && !normalizedUsername && !normalizedEmail) {
         throw new ApiError(400, "At least one field is required");
     }
 
-    if (mobileNumber || email) {
+    const conflictConditions = [];
+    if (normalizedMobile) conflictConditions.push({ mobileNumber: normalizedMobile });
+    if (normalizedEmail) conflictConditions.push({ email: normalizedEmail });
+    if (normalizedUsername) conflictConditions.push({ username: normalizedUsername });
+
+    if (conflictConditions.length > 0) {
         const conflict = await User.findOne({
             _id: { $ne: req.user._id },
-            $or: [
-                ...(mobileNumber ? [{ mobileNumber }] : []),
-                ...(email ? [{ email }] : [])
-            ]
+            $or: conflictConditions
         });
 
         if (conflict) {
+            if (normalizedUsername && conflict.username === normalizedUsername) {
+                throw new ApiError(409, "Username already in use");
+            }
             throw new ApiError(409, "Mobile number or email already in use");
         }
     }
 
     const updateFields = {};
-    if (mobileNumber) updateFields.mobileNumber = mobileNumber;
-    if (username) updateFields.username = username.toLowerCase();
-    if (email) updateFields.email = email;
+    if (normalizedMobile) updateFields.mobileNumber = normalizedMobile;
+    if (normalizedUsername) updateFields.username = normalizedUsername;
+    if (normalizedEmail) updateFields.email = normalizedEmail;
 
     const user = await User.findByIdAndUpdate(
         req.user._id,
         { $set: updateFields },
-        { new: true }
-    ).select("-password");
+        { new: true, runValidators: true }
+    ).select("-password -refreshToken");
 
     return res.status(200).json(
         new ApiResponse(200, user, "Account details updated successfully")
@@ -632,14 +642,23 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
 
   if (!incomingRefreshToken) throw new ApiError(401, "Unauthorized request");
 
-  const decodedToken = jwt.verify(
-    incomingRefreshToken,
-    process.env.REFRESH_TOKEN_SECRET
-  );
+  let decodedToken;
+  try {
+    decodedToken = jwt.verify(
+      incomingRefreshToken,
+      process.env.REFRESH_TOKEN_SECRET
+    );
+  } catch (error) {
+    throw new ApiError(401, error?.message || "Invalid or expired refresh token");
+  }
 
   const user = await User.findById(decodedToken._id);
 
   if (!user) throw new ApiError(401, "Invalid refresh token");
+
+  if (user.isBlocked) {
+    throw new ApiError(403, "User account is blocked");
+  }
 
   if (user.refreshToken !== incomingRefreshToken)
     throw new ApiError(401, "Refresh token is expired or already used");
@@ -884,9 +903,13 @@ const resetPassword = asyncHandler(async (req, res) => {
 /* GET ALL USERS — Admin only */
 /* ----------------------------------------------------- */
 const getAllUsers = asyncHandler(async (req, res) => {
+  const { limit, skip } = parsePagination(req.query, 200, 500);
   const users = await User.find({role: "user"})
     .select("-password -refreshToken")
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return res.status(200).json(
     new ApiResponse(200, users, "Users fetched successfully")
@@ -894,9 +917,13 @@ const getAllUsers = asyncHandler(async (req, res) => {
 });
 
 const getAllAdmins = asyncHandler(async (req, res) => {
+  const { limit, skip } = parsePagination(req.query, 200, 500);
   const users = await User.find({role: "admin"})
     .select("-password -refreshToken")
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return res.status(200).json(
     new ApiResponse(200, users, "Admins fetched successfully")
@@ -907,7 +934,7 @@ const getAllAdmins = asyncHandler(async (req, res) => {
 const getUserById = asyncHandler(async (req, res) => {
   const { userId } = req.params;
 
-  const user = await User.findById(userId).select("-password -refreshToken");
+  const user = await User.findById(userId).select("-password -refreshToken").lean();
   if (!user) throw new ApiError(404, "User not found");
 
   return res.status(200).json(
@@ -944,7 +971,9 @@ const resetUserPassword = asyncHandler(async (req, res) => {
   const { userId } = req.params;
   const { newPassword } = req.body;
 
-  if (!newPassword) throw new ApiError(400, "New password is required");
+  if (!newPassword || newPassword.length < 6) {
+    throw new ApiError(400, "New password must be at least 6 characters");
+  }
 
   const user = await User.findById(userId);
   if (!user) throw new ApiError(404, "User not found");

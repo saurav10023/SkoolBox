@@ -146,8 +146,8 @@ function Reveal({ children, delay = 0, className = "" }) {
 }
 
 export default function Checkout() {
-  const { user } = useAuth();
-  const { cart, total, fetchCart } = useCart();
+  const { user, loading: authLoading } = useAuth();
+  const { cart, total, loading: cartLoading, error: cartError, fetchCart } = useCart();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -205,11 +205,17 @@ export default function Checkout() {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
     if (!user) { navigate("/login"); return; }
-    // Only bounce to /cart when this ISN'T a Buy Now checkout and the cart is empty.
-    if (!isBuyNow && (!cart || cart.items?.length === 0)) { navigate("/cart"); return; }
     fetchAddresses();
-  }, [user]);
+  }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (authLoading || isBuyNow || cartLoading) return;
+    if ((cart !== null && cart.items?.length === 0) || (cart === null && cartError)) {
+      navigate("/cart");
+    }
+  }, [authLoading, isBuyNow, cartLoading, cart, cartError, navigate]);
 
   const fetchAddresses = async () => {
     try {
@@ -255,10 +261,19 @@ export default function Checkout() {
       };
     }
     if (selectedAddress) {
+      const parts = selectedAddress.fullAddress
+        .split(",")
+        .map(s => s.trim())
+        .filter(Boolean);
+      const last = parts[parts.length - 1];
+      const city =
+        last && /^\d{6}$/.test(last) && parts.length > 1
+          ? parts[parts.length - 2]
+          : last || "N/A";
       return {
         phoneNumber: selectedAddress.phone,
         deliveryAddress: selectedAddress.fullAddress,
-        city: selectedAddress.fullAddress.split(",").pop()?.trim() || "N/A"
+        city
       };
     }
     return null;
@@ -268,8 +283,15 @@ export default function Checkout() {
     const details = getDeliveryDetails();
     if (!details) { setError("Please select or enter a delivery address"); return; }
 
+    if (typeof window.Razorpay !== "function") {
+      setError("Payment gateway is still loading or blocked. Please refresh and try again.");
+      return;
+    }
+
     setPlacing(true);
     setError("");
+
+    let createdOrderId = null;
 
     try {
       // Save new address if user opted in
@@ -287,17 +309,6 @@ export default function Checkout() {
         }
       }
 
-      // Place order.
-      // NOTE: for a Buy Now checkout we explicitly pass `items` + `buyNow: true`
-      // so the backend creates an order for just this product/size/quantity
-      // instead of pulling the user's full cart. Confirm your /api/v1/orders
-      // route on the backend actually supports this — if it currently always
-      // builds the order from the cart, it needs a small update to honor an
-      // `items` override when present.
-      //
-      // paymentMethod is always "online" now — see note at top of file.
-      // The backend must independently reject/ignore any "cod" value it
-      // receives; don't rely on this screen alone to enforce that.
       const orderPayload = isBuyNow
         ? {
             ...details,
@@ -315,15 +326,14 @@ export default function Checkout() {
       const res = await API.post("/api/v1/orders", orderPayload);
 
       const order = res.data.data;
-      const orderId = order._id;
-      setPlacedOrderId(orderId);
+      createdOrderId = order._id;
+      setPlacedOrderId(createdOrderId);
 
-      // Only the cart-based flow needs a cart refresh — a Buy Now purchase
-      // never touched the cart, so there's nothing to re-fetch/clear there.
+      // Sync CartContext with DB (backend already cleared the cart on order creation)
       if (!isBuyNow) await fetchCart();
 
       // Online — Razorpay (the only path now; no COD branch)
-      const payRes = await API.post("/api/v1/payment/create-order", { orderId });
+      const payRes = await API.post("/api/v1/payment/create-order", { orderId: createdOrderId });
       const { razorpayOrderId, amount, currency, key } = payRes.data.data;
 
       const options = {
@@ -334,9 +344,9 @@ export default function Checkout() {
         name: "The Little Kingdom",
         description: "Order Payment",
         config: {
-        display: {
-          configuration: "config_TG72UyLMP5Jdf1"
-        }
+          display: {
+            configuration: "config_TG72UyLMP5Jdf1"
+          }
         },
         handler: async function (response) {
           try {
@@ -346,17 +356,19 @@ export default function Checkout() {
               razorpay_signature:  response.razorpay_signature,
             });
             setSuccess(true);
-            setTimeout(() => navigate(`/orders/${orderId}`), 2500);
+            setTimeout(() => navigate(`/orders/${createdOrderId}`), 2500);
           } catch {
             setError("Payment verification failed. Check your orders page.");
-            navigate(`/orders/${orderId}`);
+            navigate(`/orders/${createdOrderId}`);
           }
         },
         modal: {
           ondismiss: async function () {
             try {
               await API.post("/api/v1/payment/failure", { razorpay_order_id: razorpayOrderId });
-            } catch {}
+            } catch (failErr) {
+              console.error("Failed to record payment cancellation:", failErr);
+            }
             setError("Payment cancelled. Your order has been cancelled.");
             setPlacing(false);
           }
@@ -369,7 +381,12 @@ export default function Checkout() {
       rzp.open();
 
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to place order. Please try again.");
+      if (createdOrderId) {
+        setError("Order created, but payment could not be started. Redirecting to your order...");
+        setTimeout(() => navigate(`/orders/${createdOrderId}`), 1500);
+      } else {
+        setError(err.response?.data?.message || "Failed to place order. Please try again.");
+      }
       setPlacing(false);
     }
   };

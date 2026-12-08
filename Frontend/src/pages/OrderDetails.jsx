@@ -24,6 +24,7 @@ const PAYMENT_STATUS_STYLES = {
   paid:             "bg-green-100 text-green-700",
   failed:           "bg-red-100 text-red-700",
   refund_initiated: "bg-orange-100 text-orange-700",
+  refund_completed: "bg-teal-100 text-teal-700",
 };
 
 /* ─────────────────────────────────────────────────────────
@@ -193,7 +194,7 @@ const ConfirmDialog = ({ icon, title, message, confirmLabel, confirmColorClass, 
 export default function OrderDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
 
   const [order, setOrder]               = useState(null);
   const [loading, setLoading]           = useState(true);
@@ -221,10 +222,11 @@ export default function OrderDetail() {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
     if (!user) { navigate("/login"); return; }
     fetchOrder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, user]);
+  }, [id, user, authLoading]);
 
   const fetchOrder = async () => {
     try {
@@ -268,6 +270,11 @@ export default function OrderDetail() {
   };
 
   const handlePayNow = async () => {
+    if (typeof window.Razorpay !== "function") {
+      setPaymentError("Payment gateway is still loading or blocked. Please refresh and try again.");
+      return;
+    }
+
     setPaymentLoading(true);
     setPaymentError("");
 
@@ -293,7 +300,7 @@ export default function OrderDetail() {
               razorpay_signature:  response.razorpay_signature,
             });
             setOrder(verifyRes.data.data);
-          } catch (err) {
+          } catch {
             setPaymentError("Payment verification failed. Contact support.");
           }
         },
@@ -305,7 +312,7 @@ export default function OrderDetail() {
               });
               setOrder(failRes.data.data);
               setPaymentError("Payment cancelled. Order has been cancelled.");
-            } catch (err) {
+            } catch {
               setPaymentError("Something went wrong. Please contact support.");
             }
           }

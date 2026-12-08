@@ -1,7 +1,22 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import cors from "cors" ;
-const app = express()
+import cors from "cors";
+import helmet from "helmet";
+import compression from "compression";
+import { apiLimiter } from "./middlewares/rateLimiting.middleware.js";
+
+const app = express();
+
+// Trust first reverse proxy hop so rate limiting and IP logs see the client IP
+app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+app.use(
+    helmet({
+        crossOriginResourcePolicy: { policy: "cross-origin" },
+    })
+);
+app.use(compression());
 
 app.use(cors({
     origin : process.env.CORS_ORIGIN,
@@ -13,6 +28,31 @@ app.use( (express.json( {limit:"16kb"} )))
 app.use(express.urlencoded({extended:true , limit:"16kb"}))
 app.use(express.static("public"))
 app.use(cookieParser())  // use cookie in ueer controller   or anywhere
+
+// Strip MongoDB operator ($...) and dot-notation keys safely for Express 5 (req.query is getter-only)
+const sanitizeObject = (value) => {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+        for (const item of value) sanitizeObject(item);
+        return;
+    }
+    for (const key of Object.keys(value)) {
+        if (key.startsWith("$") || key.includes(".")) {
+            delete value[key];
+            continue;
+        }
+        sanitizeObject(value[key]);
+    }
+};
+
+app.use((req, _res, next) => {
+    sanitizeObject(req.body);
+    sanitizeObject(req.params);
+    sanitizeObject(req.query);
+    next();
+});
+
+app.use("/api/v1", apiLimiter);
 
 
 // routes 

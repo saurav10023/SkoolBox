@@ -1,4 +1,4 @@
-import { Product } from "../models/product.model.js";
+import { Product } from "../models/Product.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 

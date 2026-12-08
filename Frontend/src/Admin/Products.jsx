@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Plus, Package, Tag, Pencil, RefreshCw, Eye, EyeOff, Trash2,
   ChevronDown, AlertTriangle, PackageX,
@@ -175,15 +175,15 @@ const Products = ({ showToast }) => {
   const [expandedIds, setExpandedIds] = useState(new Set());
   const [openCategory, setOpenCategory] = useState(null);
 
-  useEffect(() => { fetchProducts(); }, []);
-
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     try {
       const res = await API.get("/api/v1/products");
       setProducts(res.data.data || []);
     } catch { showToast("Failed to fetch products", "error"); }
     finally { setLoading(false); }
-  };
+  }, [showToast]);
+
+  useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
   const handleDelete = async (id) => {
     try {

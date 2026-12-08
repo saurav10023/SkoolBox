@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import API from "../api/axios";
 
 // Same logo asset used across Navbar / Footer / Invoice
-import logo from "../assets/logo.png";
+import logo from "../assets/logo.webp";
 
 /*
   Liquid Glass — Login
@@ -149,11 +149,14 @@ export default function Login() {
       navigate("/");
     } catch (err) {
       const message = err.response?.data?.message || "";
-      if (message === "Invalid Mobile number/username  does not  exists") {
+      const normalized = message.replace(/\s+/g, " ").trim();
+      if (normalized === "Invalid Mobile number/username does not exists") {
         setError("Mobile Number / Username is invalid. To register click the Register Link below");
+      } else if (message) {
+        setError(message);
+      } else {
+        setError("Login failed. Please try again.");
       }
-      else setError("User Don't Exists")
-
     } finally {
       setLoading(false);
     }

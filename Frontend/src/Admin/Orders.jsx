@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CheckCircle, Clock, Loader2, ShoppingBag, UserCog,
@@ -80,7 +80,16 @@ const Orders = ({ showToast }) => {
   const activeFilterCount = [statusFilter, paymentFilter, startDate, endDate].filter(Boolean).length;
   const isSearchMode = searchQuery.trim().length > 0 || activeFilterCount > 0;
 
-  useEffect(() => { fetchOrders(); }, []);
+  const fetchOrders = useCallback(async () => {
+    try {
+      const res = await API.get("/api/v1/orders/admin/grouped");
+      setActiveOrders(res.data.data.active || []);
+      setCompletedOrders(res.data.data.completed || []);
+    } catch { showToast("Failed to fetch orders", "error"); }
+    finally { setLoading(false); }
+  }, [showToast]);
+
+  useEffect(() => { fetchOrders(); }, [fetchOrders]);
 
   // Animate the filter sheet in on next frame after mount, so the
   // translate-y transition actually has something to animate from.
@@ -116,15 +125,6 @@ const Orders = ({ showToast }) => {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
-
-  const fetchOrders = async () => {
-    try {
-      const res = await API.get("/api/v1/orders/admin/grouped");
-      setActiveOrders(res.data.data.active || []);
-      setCompletedOrders(res.data.data.completed || []);
-    } catch { showToast("Failed to fetch orders", "error"); }
-    finally { setLoading(false); }
-  };
 
   const runSearch = async () => {
     try {
@@ -228,7 +228,10 @@ const Orders = ({ showToast }) => {
     setUpdatingPaymentId(orderId);
     try {
       await API.patch(`/api/v1/orders/admin/${orderId}/payment-status`, { paymentStatus });
-      applyOrderUpdate(orderId, { paymentStatus });
+      applyOrderUpdate(orderId, {
+        paymentStatus,
+        ...(paymentStatus === "failed" ? { orderStatus: "cancelled" } : {}),
+      });
       showToast("Payment status updated", "success");
     } catch (err) {
       showToast(err.response?.data?.message || "Failed to update payment status", "error");
@@ -703,7 +706,7 @@ const Orders = ({ showToast }) => {
                 >
                   All statuses
                 </button>
-                {ORDER_STATUSES.map((s) => (
+                {[...ORDER_STATUSES, "cancelled"].map((s) => (
                   <button
                     key={s}
                     type="button"

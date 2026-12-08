@@ -122,4 +122,10 @@ orderSchema.pre("save", async function (next) {
   }
 });
 
+orderSchema.index({ user: 1, createdAt: -1 });
+orderSchema.index({ orderStatus: 1, createdAt: -1 });
+orderSchema.index({ paymentStatus: 1, createdAt: -1 });
+orderSchema.index({ createdAt: -1 });
+orderSchema.index({ razorpayOrderId: 1 }, { sparse: true });
+
 export const Order = mongoose.model("Order", orderSchema);
