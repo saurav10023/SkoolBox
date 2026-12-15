@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Minus, X, Package, Loader2, FilePlus2, User, ShoppingBag, Settings2 } from "lucide-react";
+import {
+  Plus, Minus, X, Package, Loader2, FilePlus2, User, ShoppingBag, Settings2,
+  UserCheck, UserPlus, Search, ChevronDown, CheckCircle2, Eye, EyeOff, Sparkles,
+} from "lucide-react";
 import API from "../api/axios";
 import { ORDER_STATUSES } from "./constants";
+import { CreateUserPromptModal, UserPickerModal } from "./CreateOrderUserModals";
 
 /* ─────────────────────────────────────────────
    CREATE ORDER TAB
@@ -19,9 +23,30 @@ import { ORDER_STATUSES } from "./constants";
      totalAmount, orderStatus, paymentMethod, paymentStatus
    }
 ───────────────────────────────────────────── */
-const CreateOrder = ({ showToast }) => {
+const ACCOUNT_MODES = [
+  { id: "existing", label: "Existing User", Icon: UserCheck },
+  { id: "new", label: "New User", Icon: UserPlus },
+  { id: "guest", label: "Guest", Icon: User },
+];
+
+const generateTempPassword = () => `SB${Math.floor(100000 + Math.random() * 900000)}`;
+
+const CreateOrder = ({ showToast, onOrderCreated }) => {
   const [products, setProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+
+  const [accountMode, setAccountMode] = useState("existing");
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [userPickerOpen, setUserPickerOpen] = useState(false);
+  const [createUserPromptOpen, setCreateUserPromptOpen] = useState(false);
+  const [showNewUserPass, setShowNewUserPass] = useState(false);
+
+  const [newUserDraft, setNewUserDraft] = useState({
+    username: "",
+    mobileNumber: "",
+    email: "",
+    password: "",
+  });
 
   const [customer, setCustomer] = useState({
     customerName: "", mobileNumber: "", email: "",
@@ -40,7 +65,7 @@ const CreateOrder = ({ showToast }) => {
 
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await API.get("/api/v1/products");
+      const res = await API.get("/api/v1/products", { params: { limit: 500 } });
       setProducts(res.data.data || []);
     } catch { showToast("Failed to fetch products", "error"); }
     finally { setLoadingProducts(false); }
@@ -48,10 +73,51 @@ const CreateOrder = ({ showToast }) => {
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
+  const applyLinkedUser = useCallback((u) => {
+    setSelectedUser(u);
+    setAccountMode("existing");
+    const savedAddrs = Array.isArray(u.addresses) ? u.addresses : [];
+    const defaultAddr = savedAddrs.find((a) => a.isDefault) || savedAddrs[0] || null;
+    setCustomer((prev) => ({
+      ...prev,
+      customerName: defaultAddr?.name || u.username || prev.customerName,
+      mobileNumber: u.mobileNumber || defaultAddr?.phone || prev.mobileNumber,
+      email: u.email || "",
+      deliveryAddress: defaultAddr?.fullAddress || prev.deliveryAddress,
+    }));
+  }, []);
+
+  const handleOpenCreateUserPrompt = () => {
+    const cleanUsername = newUserDraft.username.trim();
+    const cleanMobile = newUserDraft.mobileNumber.trim();
+    if (!cleanUsername) {
+      showToast("Enter a User ID (username) for the new user", "error");
+      return;
+    }
+    if (!/^[0-9]{10}$/.test(cleanMobile)) {
+      showToast("Enter a valid 10-digit mobile number for the new user", "error");
+      return;
+    }
+    if (!newUserDraft.password || newUserDraft.password.length < 6) {
+      showToast("Password must be at least 6 characters", "error");
+      return;
+    }
+    setCreateUserPromptOpen(true);
+  };
+
+  const handleNewUserCreated = (createdUser) => {
+    if (createdUser) {
+      applyLinkedUser(createdUser);
+      setNewUserDraft({ username: "", mobileNumber: "", email: "", password: "" });
+    }
+    showToast("User created and linked to this order", "success");
+  };
+
   const selectedProduct = products.find(p => p._id === selectedProductId);
   const availableSizes = selectedProduct?.sizes || [];
   const selectedSizeObj = availableSizes.find(s => s.size === selectedSize);
   const isMobileValid = /^[0-9]{10}$/.test(customer.mobileNumber);
+  const isNewUserMobileValid = /^[0-9]{10}$/.test(newUserDraft.mobileNumber);
 
   const handleAddItem = () => {
     if (!selectedProduct || !selectedSize) {
@@ -99,6 +165,9 @@ const CreateOrder = ({ showToast }) => {
   const totalAmount = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
 
   const resetForm = () => {
+    setAccountMode("existing");
+    setSelectedUser(null);
+    setNewUserDraft({ username: "", mobileNumber: "", email: "", password: "" });
     setCustomer({ customerName: "", mobileNumber: "", email: "", deliveryAddress: "", city: "", pincode: "" });
     setOrderItems([]);
     setOrderStatus("placed");
@@ -110,6 +179,17 @@ const CreateOrder = ({ showToast }) => {
   };
 
   const handleSubmit = async () => {
+    if (accountMode === "new") {
+      showToast("Create the new user first or switch to Existing User", "error");
+      if (newUserDraft.username.trim() && isNewUserMobileValid && newUserDraft.password.length >= 6) {
+        setCreateUserPromptOpen(true);
+      }
+      return;
+    }
+    if (accountMode === "existing" && !selectedUser) {
+      showToast("Select an existing user or create a new user first", "error");
+      return;
+    }
     if (!customer.customerName || !customer.mobileNumber || !customer.deliveryAddress || !customer.city) {
       showToast("Name, mobile number, address and city are required", "error");
       return;
@@ -126,6 +206,7 @@ const CreateOrder = ({ showToast }) => {
     setSubmitting(true);
     try {
       await API.post("/api/v1/orders/admin/create", {
+        userId: accountMode === "existing" && selectedUser ? selectedUser._id : undefined,
         customerName: customer.customerName,
         mobileNumber: customer.mobileNumber,
         email: customer.email,
@@ -144,7 +225,9 @@ const CreateOrder = ({ showToast }) => {
         paymentStatus,
       });
       showToast("Order created successfully", "success");
+      fetchProducts();
       resetForm();
+      onOrderCreated?.();
     } catch (err) {
       showToast(err.response?.data?.message || "Failed to create order", "error");
     } finally {
@@ -177,15 +260,200 @@ const CreateOrder = ({ showToast }) => {
       <div className="glass-blob absolute -top-24 -left-20 w-72 h-72 rounded-full pointer-events-none -z-10" />
       <div className="glass-blob glass-blob-2 absolute top-1/3 -right-24 w-72 h-72 rounded-full pointer-events-none -z-10" />
 
-      {/* Customer details */}
+      {/* Customer & Account details */}
       <div className="glass-card rounded-2xl p-5 space-y-4 relative overflow-hidden">
         <div className="flex items-center gap-2.5">
           <span className="glass-icon-chip"><User size={15} className="text-blue-700" /></span>
           <span className="glass-pill inline-flex items-center gap-1.5 text-blue-700">
             <span className="glass-dot" /> Step 1
           </span>
-          <h3 className="text-sm font-black text-gray-900">Customer Details</h3>
+          <h3 className="text-sm font-black text-gray-900">Customer &amp; Account</h3>
         </div>
+
+        {/* Account link mode */}
+        <div className="flex flex-wrap gap-2">
+          {ACCOUNT_MODES.map(({ id, label, Icon }) => {
+            const active = accountMode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setAccountMode(id);
+                  if (id !== "existing") setSelectedUser(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
+                  active
+                    ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                    : "bg-white/70 text-gray-600 border-white/90 hover:bg-white"
+                }`}
+              >
+                <Icon size={13} />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {accountMode === "existing" && (
+          <div className="space-y-3">
+            {selectedUser ? (
+              <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200/80">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-blue-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                    {(selectedUser.username || "U").slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-extrabold text-gray-900 truncate">@{selectedUser.username}</p>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-[10px] font-bold">
+                        <CheckCircle2 size={10} /> Linked
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 truncate">
+                      {selectedUser.mobileNumber}
+                      {selectedUser.email ? ` · ${selectedUser.email}` : ""}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUserPickerOpen(true)}
+                  className="px-3 py-1.5 rounded-full bg-white border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-50 shrink-0"
+                >
+                  Change
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setUserPickerOpen(true)}
+                className="w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-700 text-sm font-bold hover:bg-blue-100/70 transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Search size={15} /> Choose existing user account
+                </span>
+                <ChevronDown size={15} />
+              </button>
+            )}
+
+            {Array.isArray(selectedUser?.addresses) && selectedUser.addresses.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-slate-600">Saved addresses</p>
+                <div className="flex flex-wrap gap-2">
+                  {selectedUser.addresses.map((addr) => {
+                    const active = customer.deliveryAddress === addr.fullAddress;
+                    return (
+                      <button
+                        key={addr._id || addr.fullAddress}
+                        type="button"
+                        onClick={() =>
+                          setCustomer((prev) => ({
+                            ...prev,
+                            customerName: addr.name || prev.customerName,
+                            mobileNumber: addr.phone || prev.mobileNumber,
+                            deliveryAddress: addr.fullAddress || prev.deliveryAddress,
+                          }))
+                        }
+                        className={`glass-pill-option ${active ? "glass-pill-option-active" : ""}`}
+                      >
+                        {addr.name || "Address"}
+                        {addr.isDefault ? " (Default)" : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {accountMode === "new" && (
+          <div className="glass-inset-panel rounded-2xl p-4 space-y-3">
+            <p className="text-xs font-semibold text-slate-600">
+              Create account with ID &amp; password, then attach it to this order
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600">User ID (Username) *</label>
+                <input
+                  value={newUserDraft.username}
+                  onChange={(e) => setNewUserDraft({ ...newUserDraft, username: e.target.value })}
+                  placeholder="e.g. rahul_sharma"
+                  className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600">Mobile Number *</label>
+                <input
+                  value={newUserDraft.mobileNumber}
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
+                  onChange={(e) =>
+                    setNewUserDraft({ ...newUserDraft, mobileNumber: e.target.value.replace(/\D/g, "") })
+                  }
+                  className={`glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none ${
+                    newUserDraft.mobileNumber && !isNewUserMobileValid ? "glass-input-error" : ""
+                  }`}
+                />
+                {newUserDraft.mobileNumber && (
+                  <p className={`text-xs pl-0.5 ${isNewUserMobileValid ? "text-green-600" : "text-gray-400"}`}>
+                    {newUserDraft.mobileNumber.length}/10 {isNewUserMobileValid && "✓"}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-gray-600">Password *</label>
+                  <button
+                    type="button"
+                    onClick={() => setNewUserDraft({ ...newUserDraft, password: generateTempPassword() })}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold hover:bg-blue-100"
+                  >
+                    <Sparkles size={11} /> Generate
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showNewUserPass ? "text" : "password"}
+                    value={newUserDraft.password}
+                    onChange={(e) => setNewUserDraft({ ...newUserDraft, password: e.target.value })}
+                    placeholder="Min. 6 characters"
+                    className="glass-input-wrap w-full px-3 py-2.5 pr-9 rounded-xl text-sm bg-transparent focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewUserPass((v) => !v)}
+                    aria-label="Toggle password visibility"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    {showNewUserPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600">
+                  Email <span className="text-gray-400 font-normal">(optional)</span>
+                </label>
+                <input
+                  type="email"
+                  value={newUserDraft.email}
+                  onChange={(e) => setNewUserDraft({ ...newUserDraft, email: e.target.value })}
+                  placeholder="customer@example.com"
+                  className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenCreateUserPrompt}
+              className="glass-shine glass-btn-primary w-full flex items-center justify-center gap-2 text-white py-2.5 rounded-full text-xs font-bold"
+            >
+              <UserPlus size={14} /> Create User &amp; Continue
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">
             <label className="text-xs font-semibold text-gray-600">Customer Name *</label>
@@ -396,6 +664,20 @@ const CreateOrder = ({ showToast }) => {
             : <><FilePlus2 size={15} /> Create Order</>}
         </button>
       </div>
+
+      <UserPickerModal
+        open={userPickerOpen}
+        selectedUserId={selectedUser?._id}
+        onSelect={applyLinkedUser}
+        onClose={() => setUserPickerOpen(false)}
+      />
+
+      <CreateUserPromptModal
+        open={createUserPromptOpen}
+        draftUser={newUserDraft}
+        onCancel={() => setCreateUserPromptOpen(false)}
+        onUserCreated={handleNewUserCreated}
+      />
 
       <style>{`
         .glass-card {

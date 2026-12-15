@@ -3,7 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, Package, MapPin, Phone, CreditCard,
   Clock, CheckCircle, Truck, XCircle, AlertCircle,
-  ShoppingBag, Loader2, Ban, Trash2, FileDown
+  ShoppingBag, Loader2, Ban, Trash2, FileDown, UserCog
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import API from "../api/axios";
@@ -418,6 +418,11 @@ export default function OrderDetail() {
                 <span className={`px-3 py-1.5 rounded-full text-xs font-bold ${PAYMENT_STATUS_STYLES[order.paymentStatus] || "bg-gray-100 text-gray-600"}`}>
                   {order.paymentStatus}
                 </span>
+                {order.createdByAdmin && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-blue-100 text-blue-700">
+                    <UserCog size={13} /> Created by Admin
+                  </span>
+                )}
               </div>
             </div>
           </div>

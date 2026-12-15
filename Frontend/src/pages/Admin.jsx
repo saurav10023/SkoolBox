@@ -208,7 +208,7 @@ export default function AdminDashboard() {
         <main className="flex-1 px-4 sm:px-6 py-6 max-w-5xl w-full mx-auto">
           {activeTab === "overview"     && <Overview stats={stats} />}
           {activeTab === "orders"       && <Orders showToast={showToast} />}
-          {activeTab === "create-order" && <CreateOrder showToast={showToast} />}
+          {activeTab === "create-order" && <CreateOrder showToast={showToast} onOrderCreated={fetchStats} />}
           {activeTab === "products"     && <Products showToast={showToast} />}
           {activeTab === "users"        && <UsersTab showToast={showToast} />}
         </main>

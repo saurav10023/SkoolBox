@@ -5,7 +5,7 @@ import {
   User, Phone, Mail, Package, ChevronRight,
   ShoppingBag, Clock, CheckCircle, Truck, XCircle,
   AlertCircle, Pencil, X, Check, Camera, Loader2,
-  Lock, Eye, EyeOff, MapPin, Plus, Trash2, Star
+  Lock, Eye, EyeOff, MapPin, Plus, Trash2, Star, ShieldCheck
 } from "lucide-react";
 import API from "../api/axios";
 
@@ -830,6 +830,11 @@ export default function Profile() {
                             {showPaymentBadge && payment && (
                               <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${payment.color}`}>
                                 {payment.label}
+                              </span>
+                            )}
+                            {order.createdByAdmin && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">
+                                <ShieldCheck size={12} /> Created by Admin
                               </span>
                             )}
                           </div>
