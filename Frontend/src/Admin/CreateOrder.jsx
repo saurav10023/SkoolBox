@@ -111,11 +111,10 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
   }, []);
 
   const handleCustomerNameChange = (value) => {
-    if (selectedUser) {
-      setSelectedUser(null);
-    }
     setCustomer((prev) => ({ ...prev, customerName: value }));
-    setDropdownOpen(Boolean(value.trim()));
+    if (!selectedUser) {
+      setDropdownOpen(Boolean(value.trim()));
+    }
   };
 
   const handleUnlinkUser = () => {
