@@ -72,7 +72,13 @@ const userSchema = new Schema({
 
     refreshToken: {
         type: String
-    }
+    },
+    fcmTokens: [
+        {
+            type: String,
+            trim: true
+        }
+    ]
 }, {
     timestamps: true
 });

@@ -446,9 +446,15 @@ const loginUser = asyncHandler(async (req, res) => {
 /* LOGOUT USER */
 /* ----------------------------------------------------- */
 const logoutUser = asyncHandler(async (req, res) => {
+  const fcmToken = req.body?.fcmToken ? String(req.body.fcmToken).trim() : null;
+  const updateOp = { $unset: { refreshToken: 1 } };
+  if (fcmToken) {
+    updateOp.$pull = { fcmTokens: fcmToken };
+  }
+
   await User.findByIdAndUpdate(
     req.user._id,
-    { $unset: { refreshToken: 1 } },
+    updateOp,
     { new: true }
   );
 
@@ -1049,36 +1055,39 @@ const toggleAdminStatus = asyncHandler(async (req, res) => {
 /* ----------------------------------------------------- */
 const createUser = asyncHandler(async (req, res) => {
     const { username, password, mobileNumber, email, role } = req.body;
+    const normalizedUsername = String(username || "").trim().toLowerCase();
+    const normalizedMobile = String(mobileNumber || "").trim();
+    const normalizedEmail = email ? String(email).trim().toLowerCase() : undefined;
 
-    if (!username || !password || !mobileNumber) {
+    if (!normalizedUsername || !password || !normalizedMobile) {
         throw new ApiError(400, "Username, password and mobile number are required");
     }
 
-    if (!/^[0-9]{10}$/.test(mobileNumber)) {
+    if (!/^[0-9]{10}$/.test(normalizedMobile)) {
         throw new ApiError(400, "Enter a valid 10-digit mobile number");
     }
 
-    if (password.length < 6) {
+    if (String(password).length < 6) {
         throw new ApiError(400, "Password must be at least 6 characters");
     }
 
     // Duplicate checks
-    let existed = await User.findOne({ mobileNumber });
+    let existed = await User.findOne({ mobileNumber: normalizedMobile });
     if (existed) throw new ApiError(409, "Mobile number already exists");
 
-    existed = await User.findOne({ username: username.toLowerCase() });
+    existed = await User.findOne({ username: normalizedUsername });
     if (existed) throw new ApiError(409, "Username already exists");
 
-    if (email) {
-        existed = await User.findOne({ email });
+    if (normalizedEmail) {
+        existed = await User.findOne({ email: normalizedEmail });
         if (existed) throw new ApiError(409, "Email already exists");
     }
 
     const user = await User.create({
-        username: username.toLowerCase(),
+        username: normalizedUsername,
         password,
-        mobileNumber,
-        email: email || undefined,
+        mobileNumber: normalizedMobile,
+        email: normalizedEmail,
         role: role === "admin" ? "admin" : "user",
         avatar: "https://cdn-icons-png.flaticon.com/512/149/149071.png"
     });
@@ -1088,6 +1097,47 @@ const createUser = asyncHandler(async (req, res) => {
 
     return res.status(201).json(
         new ApiResponse(201, createdUser, "User created successfully")
+    );
+});
+
+/* ----------------------------------------------------- */
+/* FCM DEVICE TOKENS                                     */
+/* ----------------------------------------------------- */
+const registerFcmToken = asyncHandler(async (req, res) => {
+    const token = req.body?.token ? String(req.body.token).trim() : "";
+
+    if (!token || token.length < 10 || token.length > 4096) {
+        throw new ApiError(400, "A valid FCM token is required");
+    }
+
+    // Ensure a shared device token belongs only to the active signed-in user
+    await User.updateMany(
+        { _id: { $ne: req.user._id }, fcmTokens: token },
+        { $pull: { fcmTokens: token } }
+    );
+
+    await User.findByIdAndUpdate(
+        req.user._id,
+        { $addToSet: { fcmTokens: token } }
+    );
+
+    return res.status(200).json(
+        new ApiResponse(200, { registered: true }, "FCM token registered")
+    );
+});
+
+const unregisterFcmToken = asyncHandler(async (req, res) => {
+    const token = req.body?.token ? String(req.body.token).trim() : "";
+
+    if (token) {
+        await User.findByIdAndUpdate(
+            req.user._id,
+            { $pull: { fcmTokens: token } }
+        );
+    }
+
+    return res.status(200).json(
+        new ApiResponse(200, { unregistered: true }, "FCM token removed")
     );
 });
 
@@ -1117,5 +1167,7 @@ export {
   toggleAdminStatus,
   getAllAdmins,
   verifyMobileOTP,
-  createUser
+  createUser,
+  registerFcmToken,
+  unregisterFcmToken
 };

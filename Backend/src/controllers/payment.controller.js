@@ -5,6 +5,11 @@ import { Product } from "../models/Product.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import {
+  checkAndNotifyLowStock,
+  notifyAdmins,
+  notifyUser,
+} from "../utils/notifications.js";
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID,
@@ -105,6 +110,33 @@ const verifyPayment = asyncHandler(async (req, res) => {
   }
   await order.save();
 
+  const label = order.orderNumber
+    ? `#${order.orderNumber}`
+    : `#${String(order._id).slice(-6).toUpperCase()}`;
+
+  notifyUser(order.user, {
+    title: "Order Confirmed",
+    body: `Payment received for order ${label}. We are preparing your items.`,
+    data: {
+      type: "order_confirmed",
+      screen: "OrderDetail",
+      orderId: String(order._id),
+    },
+  }).catch(() => {});
+
+  notifyAdmins({
+    title: "New Paid Order",
+    body: `Order ${label} (₹${order.totalAmount}) has been placed and paid.`,
+    data: {
+      type: "new_order",
+      screen: "Admin",
+      tab: "orders",
+      orderId: String(order._id),
+    },
+  }).catch(() => {});
+
+  checkAndNotifyLowStock(order.orderItems).catch(() => {});
+
   return res.status(200).json(
     new ApiResponse(200, order, "Payment verified successfully")
   );
@@ -145,6 +177,20 @@ const handlePaymentFailure = asyncHandler(async (req, res) => {
   order.paymentStatus = "failed";
   order.orderStatus = "cancelled";
   await order.save();
+
+  const label = order.orderNumber
+    ? `#${order.orderNumber}`
+    : `#${String(order._id).slice(-6).toUpperCase()}`;
+
+  notifyUser(order.user, {
+    title: "Payment Failed",
+    body: `Payment did not complete for order ${label}. You can retry from My Orders.`,
+    data: {
+      type: "payment_failed",
+      screen: "OrderDetail",
+      orderId: String(order._id),
+    },
+  }).catch(() => {});
 
   return res.status(200).json(
     new ApiResponse(200, order, "Payment failed — stock restored")

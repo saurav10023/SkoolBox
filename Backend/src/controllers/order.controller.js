@@ -1,10 +1,22 @@
+import mongoose from "mongoose";
 import { Order } from "../models/order.model.js";
 import { Cart } from "../models/cart.model.js";
 import { Product } from "../models/Product.model.js";
+import { User } from "../models/user.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import {
+  checkAndNotifyLowStock,
+  notifyAdmins,
+  notifyUser,
+} from "../utils/notifications.js";
 import { parsePagination } from "../utils/pagination.js";
+
+const getOrderLabel = (order) =>
+  order?.orderNumber
+    ? `#${order.orderNumber}`
+    : `#${String(order?._id || "").slice(-6).toUpperCase()}`;
 
 // NO Razorpay imports here — that lives in payment.controller.js
 // import Razorpay from "razorpay"
@@ -192,7 +204,6 @@ const createOrder = asyncHandler(async (req, res) => {
 const getUserOrders = asyncHandler(async (req, res) => {
   const { limit, skip } = parsePagination(req.query, 100, 300);
   const orders = await Order.find({ user: req.user._id })
-    .select("-createdByAdmin") // ✅ admin-only field hidden from customer-facing response
     .populate("orderItems.product")
     .sort({ createdAt: -1 })
     .skip(skip)
@@ -213,11 +224,10 @@ const getOrderById = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
 
   const order = await Order.findById(orderId)
-    .select("-createdByAdmin") // ✅ admin-only field hidden from customer-facing response
     .populate("orderItems.product");
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (order.user.toString() !== req.user._id.toString()) {
+  if (!order.user || order.user.toString() !== req.user._id.toString()) {
     throw new ApiError(403, "Unauthorized to access this order");
   }
 
@@ -262,8 +272,37 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Online order must be paid before marking as shipped or delivered");
   }
 
+  const prevStatus = order.orderStatus;
   order.orderStatus = status;
   await order.save();
+
+  if (order.user && status !== prevStatus && ["processing", "shipped", "delivered"].includes(status)) {
+    const label = getOrderLabel(order);
+    const messages = {
+      processing: {
+        title: "Order Processing",
+        body: `Your order ${label} is now being packed.`,
+      },
+      shipped: {
+        title: "Order Shipped",
+        body: `Good news! Your order ${label} has been shipped.`,
+      },
+      delivered: {
+        title: "Order Delivered",
+        body: `Your order ${label} has been delivered. Thank you for shopping with Skool Box!`,
+      },
+    };
+    const msg = messages[status];
+    notifyUser(order.user, {
+      title: msg.title,
+      body: msg.body,
+      data: {
+        type: `order_${status}`,
+        screen: "OrderDetail",
+        orderId: String(order._id),
+      },
+    }).catch(() => {});
+  }
 
   return res.status(200).json(
     new ApiResponse(200, order, "Order status updated successfully")
@@ -277,7 +316,7 @@ const cancelOrder = asyncHandler(async (req, res) => {
   const order = await Order.findById(orderId);
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (order.user.toString() !== req.user._id.toString()) {
+  if (!order.user || order.user.toString() !== req.user._id.toString()) {
     throw new ApiError(403, "Unauthorized to cancel this order");
   }
 
@@ -305,6 +344,21 @@ const cancelOrder = asyncHandler(async (req, res) => {
   }
 
   await order.save();
+
+  const label = getOrderLabel(order);
+  notifyAdmins({
+    title: "Order Cancelled by Customer",
+    body:
+      order.paymentStatus === "refund_initiated"
+        ? `Order ${label} was cancelled by the customer. Refund required.`
+        : `Order ${label} was cancelled by the customer.`,
+    data: {
+      type: "order_cancelled_by_customer",
+      screen: "Admin",
+      tab: "orders",
+      orderId: String(order._id),
+    },
+  }).catch(() => {});
 
   return res.status(200).json(
     new ApiResponse(200, order, "Order cancelled successfully")
@@ -370,9 +424,44 @@ const updatePaymentStatus = asyncHandler(async (req, res) => {
     order.orderStatus = "cancelled";
   }
 
+  const prevPaymentStatus = order.paymentStatus;
   order.paymentStatus = paymentStatus;
   if (transactionId) order.transactionId = transactionId;
   await order.save();
+
+  if (order.user && paymentStatus !== prevPaymentStatus) {
+    const label = getOrderLabel(order);
+    const paymentMessages = {
+      paid: {
+        title: "Payment Received",
+        body: `Payment confirmed for order ${label}.`,
+      },
+      failed: {
+        title: "Payment Failed",
+        body: `Payment failed for order ${label}.`,
+      },
+      refund_initiated: {
+        title: "Refund Initiated",
+        body: `A refund has been initiated for order ${label}.`,
+      },
+      refund_completed: {
+        title: "Refund Completed",
+        body: `Your refund for order ${label} has been completed.`,
+      },
+    };
+    const msg = paymentMessages[paymentStatus];
+    if (msg) {
+      notifyUser(order.user, {
+        title: msg.title,
+        body: msg.body,
+        data: {
+          type: `payment_${paymentStatus}`,
+          screen: "OrderDetail",
+          orderId: String(order._id),
+        },
+      }).catch(() => {});
+    }
+  }
 
   return res.status(200).json(
     new ApiResponse(200, order, "Payment status updated successfully")
@@ -493,6 +582,7 @@ const getUserOrdersAdmin = asyncHandler(async (req, res) => {
 /* ---------------- CREATE ORDER — Admin only (manual/offline order) ---------------- */
 const createOrderAdmin = asyncHandler(async (req, res) => {
   const {
+    userId,
     customerName,
     mobileNumber,
     email,
@@ -506,7 +596,25 @@ const createOrderAdmin = asyncHandler(async (req, res) => {
     paymentStatus,
   } = req.body;
 
-  if (!customerName || !mobileNumber || !deliveryAddress || !city || !paymentMethod) {
+  let linkedUser = null;
+  if (userId) {
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      throw new ApiError(400, "Invalid userId");
+    }
+    linkedUser = await User.findById(userId).select("_id username mobileNumber email isBlocked");
+    if (!linkedUser) {
+      throw new ApiError(404, "Selected user not found");
+    }
+    if (linkedUser.isBlocked) {
+      throw new ApiError(400, "Cannot create an order for a blocked user");
+    }
+  }
+
+  const resolvedCustomerName = (customerName || linkedUser?.username || "").trim();
+  const resolvedMobile = (mobileNumber || linkedUser?.mobileNumber || "").trim();
+  const resolvedEmail = (email || linkedUser?.email || "").trim() || null;
+
+  if (!resolvedCustomerName || !resolvedMobile || !deliveryAddress || !city || !paymentMethod) {
     throw new ApiError(400, "customerName, mobileNumber, deliveryAddress, city and paymentMethod are required");
   }
 
@@ -564,20 +672,39 @@ const createOrderAdmin = asyncHandler(async (req, res) => {
     }
 
     const order = await createOrderWithRetry({
-      user: null,
-      customerName,
-      email: email || null,
+      user: linkedUser ? linkedUser._id : null,
+      customerName: resolvedCustomerName,
+      email: resolvedEmail,
       orderItems: finalOrderItems,
       totalAmount: totalAmount != null ? totalAmount : computedTotal,
-      deliveryAddress,
-      city,
-      pincode: pincode || null,
-      phoneNumber: mobileNumber,
+      deliveryAddress: String(deliveryAddress).trim(),
+      city: String(city).trim(),
+      pincode: pincode ? String(pincode).trim() : null,
+      phoneNumber: resolvedMobile,
       paymentMethod,
       paymentStatus: finalPaymentStatus,
       orderStatus: finalOrderStatus,
       createdByAdmin: true,
     });
+
+    if (linkedUser) {
+      await User.findByIdAndUpdate(linkedUser._id, {
+        $addToSet: { orders: order._id },
+      }).catch(() => {});
+
+      const label = getOrderLabel(order);
+      notifyUser(linkedUser._id, {
+        title: "Order Created",
+        body: `An order ${label} (₹${order.totalAmount}) was placed for your account by Skool Box.`,
+        data: {
+          type: "order_created_by_admin",
+          screen: "OrderDetail",
+          orderId: String(order._id),
+        },
+      }).catch(() => {});
+    }
+
+    checkAndNotifyLowStock(finalOrderItems).catch(() => {});
 
     return res.status(201).json(
       new ApiResponse(201, order, "Order created successfully by admin")
@@ -618,6 +745,22 @@ const cancelOrderAdmin = asyncHandler(async (req, res) => {
   }
 
   await order.save();
+
+  if (order.user) {
+    const label = getOrderLabel(order);
+    notifyUser(order.user, {
+      title: "Order Cancelled",
+      body:
+        order.paymentStatus === "refund_initiated"
+          ? `Your order ${label} was cancelled and a refund has been initiated.`
+          : `Your order ${label} has been cancelled.`,
+      data: {
+        type: "order_cancelled_by_admin",
+        screen: "OrderDetail",
+        orderId: String(order._id),
+      },
+    }).catch(() => {});
+  }
 
   return res.status(200).json(
     new ApiResponse(200, order, "Order cancelled successfully by admin")

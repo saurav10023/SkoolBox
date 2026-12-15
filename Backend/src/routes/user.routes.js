@@ -25,7 +25,9 @@ import {
   toggleAdminStatus,
   getAllAdmins,
   verifyMobileOTP,
-  createUser
+  createUser,
+  registerFcmToken,
+  unregisterFcmToken
 } from "../controllers/user.controller.js";
 
 import { upload } from "../middlewares/multer.middleware.js";
@@ -98,6 +100,10 @@ router.patch(
 router.post("/change-password", verifyjwt, changePassword);
 
 router.delete("/remove-avatar", verifyjwt, removeAvatar);
+
+router.post("/fcm-token", verifyjwt, registerFcmToken);
+
+router.delete("/fcm-token", verifyjwt, unregisterFcmToken);
 
 
 /* ===================================================== */

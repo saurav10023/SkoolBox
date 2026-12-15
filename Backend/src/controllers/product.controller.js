@@ -3,6 +3,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { uploadOnCloudinary } from "../utils/cloudinary.js";
+import { checkAndNotifyLowStock } from "../utils/notifications.js";
 import { parsePagination } from "../utils/pagination.js";
 
 /* ---------------- CREATE PRODUCT ---------------- */
@@ -177,6 +178,8 @@ const updateStock = asyncHandler(async (req, res) => {
 
   sizeVariant.stock = stock;
   await product.save();
+
+  checkAndNotifyLowStock([{ productId: product._id, size }]).catch(() => {});
 
   return res.status(200).json(new ApiResponse(200, product, "Stock updated successfully"));
 });
