@@ -1,52 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus, Minus, X, Package, Loader2, FilePlus2, User, ShoppingBag, Settings2,
-  UserCheck, UserPlus, Search, ChevronDown, CheckCircle2, Eye, EyeOff, Sparkles,
+  CheckCircle2, UserPlus, Search, Phone,
 } from "lucide-react";
 import API from "../api/axios";
 import { ORDER_STATUSES } from "./constants";
-import { CreateUserPromptModal, UserPickerModal } from "./CreateOrderUserModals";
+import { CreateUserPromptModal } from "./CreateOrderUserModals";
 
 /* ─────────────────────────────────────────────
    CREATE ORDER TAB
-   Admin manually builds an order for any customer:
-   picks products/sizes/quantities, enters customer
-   details as a guest, and sets the order + payment
-   status directly at creation time.
-
-   Expects a backend endpoint:
-   POST /api/v1/orders/admin/create
-   Body: {
-     customerName, mobileNumber, email,
-     deliveryAddress, city, pincode,
-     orderItems: [{ product, size, quantity, price }],
-     totalAmount, orderStatus, paymentMethod, paymentStatus
-   }
+   Typing into Customer Name runs a live lookup
+   against existing users (showing username + mobile).
+   If no match is found, admin can create a new user
+   right from the dropdown and share their ID & password.
 ───────────────────────────────────────────── */
-const ACCOUNT_MODES = [
-  { id: "existing", label: "Existing User", Icon: UserCheck },
-  { id: "new", label: "New User", Icon: UserPlus },
-  { id: "guest", label: "Guest", Icon: User },
-];
-
-const generateTempPassword = () => `SB${Math.floor(100000 + Math.random() * 900000)}`;
-
 const CreateOrder = ({ showToast, onOrderCreated }) => {
   const [products, setProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
 
-  const [accountMode, setAccountMode] = useState("existing");
   const [selectedUser, setSelectedUser] = useState(null);
-  const [userPickerOpen, setUserPickerOpen] = useState(false);
-  const [createUserPromptOpen, setCreateUserPromptOpen] = useState(false);
-  const [showNewUserPass, setShowNewUserPass] = useState(false);
-
-  const [newUserDraft, setNewUserDraft] = useState({
-    username: "",
-    mobileNumber: "",
-    email: "",
-    password: "",
-  });
+  const [suggestions, setSuggestions] = useState([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [createUserModalOpen, setCreateUserModalOpen] = useState(false);
+  const lookupReqIdRef = useRef(0);
+  const lookupBoxRef = useRef(null);
 
   const [customer, setCustomer] = useState({
     customerName: "", mobileNumber: "", email: "",
@@ -73,42 +51,81 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
+  // Close lookup dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (lookupBoxRef.current && !lookupBoxRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  // Live user lookup as admin types Customer Name
+  useEffect(() => {
+    const term = customer.customerName.trim();
+    if (selectedUser || !term) {
+      setSuggestions([]);
+      setSearchingUsers(false);
+      return undefined;
+    }
+
+    const reqId = ++lookupReqIdRef.current;
+    setSearchingUsers(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await API.get("/api/v1/admin/usersearch", {
+          params: { query: term, limit: 8 },
+        });
+        if (reqId !== lookupReqIdRef.current) return;
+        setSuggestions(res.data?.data?.users || []);
+      } catch {
+        if (reqId === lookupReqIdRef.current) {
+          setSuggestions([]);
+        }
+      } finally {
+        if (reqId === lookupReqIdRef.current) {
+          setSearchingUsers(false);
+        }
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [customer.customerName, selectedUser]);
+
   const applyLinkedUser = useCallback((u) => {
     setSelectedUser(u);
-    setAccountMode("existing");
+    setDropdownOpen(false);
+    setSuggestions([]);
     const savedAddrs = Array.isArray(u.addresses) ? u.addresses : [];
     const defaultAddr = savedAddrs.find((a) => a.isDefault) || savedAddrs[0] || null;
+
     setCustomer((prev) => ({
       ...prev,
-      customerName: defaultAddr?.name || u.username || prev.customerName,
+      customerName: u.username || defaultAddr?.name || prev.customerName,
       mobileNumber: u.mobileNumber || defaultAddr?.phone || prev.mobileNumber,
       email: u.email || "",
       deliveryAddress: defaultAddr?.fullAddress || prev.deliveryAddress,
     }));
   }, []);
 
-  const handleOpenCreateUserPrompt = () => {
-    const cleanUsername = newUserDraft.username.trim();
-    const cleanMobile = newUserDraft.mobileNumber.trim();
-    if (!cleanUsername) {
-      showToast("Enter a User ID (username) for the new user", "error");
-      return;
+  const handleCustomerNameChange = (value) => {
+    if (selectedUser) {
+      setSelectedUser(null);
     }
-    if (!/^[0-9]{10}$/.test(cleanMobile)) {
-      showToast("Enter a valid 10-digit mobile number for the new user", "error");
-      return;
-    }
-    if (!newUserDraft.password || newUserDraft.password.length < 6) {
-      showToast("Password must be at least 6 characters", "error");
-      return;
-    }
-    setCreateUserPromptOpen(true);
+    setCustomer((prev) => ({ ...prev, customerName: value }));
+    setDropdownOpen(Boolean(value.trim()));
+  };
+
+  const handleUnlinkUser = () => {
+    setSelectedUser(null);
+    setDropdownOpen(Boolean(customer.customerName.trim()));
   };
 
   const handleNewUserCreated = (createdUser) => {
     if (createdUser) {
       applyLinkedUser(createdUser);
-      setNewUserDraft({ username: "", mobileNumber: "", email: "", password: "" });
     }
     showToast("User created and linked to this order", "success");
   };
@@ -117,7 +134,6 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
   const availableSizes = selectedProduct?.sizes || [];
   const selectedSizeObj = availableSizes.find(s => s.size === selectedSize);
   const isMobileValid = /^[0-9]{10}$/.test(customer.mobileNumber);
-  const isNewUserMobileValid = /^[0-9]{10}$/.test(newUserDraft.mobileNumber);
 
   const handleAddItem = () => {
     if (!selectedProduct || !selectedSize) {
@@ -165,9 +181,9 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
   const totalAmount = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
 
   const resetForm = () => {
-    setAccountMode("existing");
     setSelectedUser(null);
-    setNewUserDraft({ username: "", mobileNumber: "", email: "", password: "" });
+    setSuggestions([]);
+    setDropdownOpen(false);
     setCustomer({ customerName: "", mobileNumber: "", email: "", deliveryAddress: "", city: "", pincode: "" });
     setOrderItems([]);
     setOrderStatus("placed");
@@ -179,17 +195,6 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
   };
 
   const handleSubmit = async () => {
-    if (accountMode === "new") {
-      showToast("Create the new user first or switch to Existing User", "error");
-      if (newUserDraft.username.trim() && isNewUserMobileValid && newUserDraft.password.length >= 6) {
-        setCreateUserPromptOpen(true);
-      }
-      return;
-    }
-    if (accountMode === "existing" && !selectedUser) {
-      showToast("Select an existing user or create a new user first", "error");
-      return;
-    }
     if (!customer.customerName || !customer.mobileNumber || !customer.deliveryAddress || !customer.city) {
       showToast("Name, mobile number, address and city are required", "error");
       return;
@@ -206,7 +211,7 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
     setSubmitting(true);
     try {
       await API.post("/api/v1/orders/admin/create", {
-        userId: accountMode === "existing" && selectedUser ? selectedUser._id : undefined,
+        userId: selectedUser?._id || undefined,
         customerName: customer.customerName,
         mobileNumber: customer.mobileNumber,
         email: customer.email,
@@ -253,6 +258,9 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
     );
   }
 
+  const trimmedName = customer.customerName.trim();
+  const savedAddresses = Array.isArray(selectedUser?.addresses) ? selectedUser.addresses : [];
+
   return (
     <div className="space-y-5 relative overflow-x-hidden" style={{ "--brand": "37,99,235" }}>
 
@@ -260,207 +268,173 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
       <div className="glass-blob absolute -top-24 -left-20 w-72 h-72 rounded-full pointer-events-none -z-10" />
       <div className="glass-blob glass-blob-2 absolute top-1/3 -right-24 w-72 h-72 rounded-full pointer-events-none -z-10" />
 
-      {/* Customer & Account details */}
-      <div className="glass-card rounded-2xl p-5 space-y-4 relative overflow-hidden">
-        <div className="flex items-center gap-2.5">
-          <span className="glass-icon-chip"><User size={15} className="text-blue-700" /></span>
-          <span className="glass-pill inline-flex items-center gap-1.5 text-blue-700">
-            <span className="glass-dot" /> Step 1
-          </span>
-          <h3 className="text-sm font-black text-gray-900">Customer &amp; Account</h3>
-        </div>
-
-        {/* Account link mode */}
-        <div className="flex flex-wrap gap-2">
-          {ACCOUNT_MODES.map(({ id, label, Icon }) => {
-            const active = accountMode === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setAccountMode(id);
-                  if (id !== "existing") setSelectedUser(null);
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border transition-all ${
-                  active
-                    ? "bg-blue-600 text-white border-blue-600 shadow-sm"
-                    : "bg-white/70 text-gray-600 border-white/90 hover:bg-white"
-                }`}
-              >
-                <Icon size={13} />
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        {accountMode === "existing" && (
-          <div className="space-y-3">
-            {selectedUser ? (
-              <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200/80">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-blue-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                    {(selectedUser.username || "U").slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-extrabold text-gray-900 truncate">@{selectedUser.username}</p>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-[10px] font-bold">
-                        <CheckCircle2 size={10} /> Linked
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 truncate">
-                      {selectedUser.mobileNumber}
-                      {selectedUser.email ? ` · ${selectedUser.email}` : ""}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setUserPickerOpen(true)}
-                  className="px-3 py-1.5 rounded-full bg-white border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-50 shrink-0"
-                >
-                  Change
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setUserPickerOpen(true)}
-                className="w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-700 text-sm font-bold hover:bg-blue-100/70 transition-colors"
-              >
-                <span className="flex items-center gap-2">
-                  <Search size={15} /> Choose existing user account
-                </span>
-                <ChevronDown size={15} />
-              </button>
-            )}
-
-            {Array.isArray(selectedUser?.addresses) && selectedUser.addresses.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-slate-600">Saved addresses</p>
-                <div className="flex flex-wrap gap-2">
-                  {selectedUser.addresses.map((addr) => {
-                    const active = customer.deliveryAddress === addr.fullAddress;
-                    return (
-                      <button
-                        key={addr._id || addr.fullAddress}
-                        type="button"
-                        onClick={() =>
-                          setCustomer((prev) => ({
-                            ...prev,
-                            customerName: addr.name || prev.customerName,
-                            mobileNumber: addr.phone || prev.mobileNumber,
-                            deliveryAddress: addr.fullAddress || prev.deliveryAddress,
-                          }))
-                        }
-                        className={`glass-pill-option ${active ? "glass-pill-option-active" : ""}`}
-                      >
-                        {addr.name || "Address"}
-                        {addr.isDefault ? " (Default)" : ""}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+      {/* Customer details with live lookup */}
+      <div className="glass-card rounded-2xl p-5 space-y-4 relative z-20">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5">
+            <span className="glass-icon-chip"><User size={15} className="text-blue-700" /></span>
+            <span className="glass-pill inline-flex items-center gap-1.5 text-blue-700">
+              <span className="glass-dot" /> Step 1
+            </span>
+            <h3 className="text-sm font-black text-gray-900">Customer Details</h3>
           </div>
-        )}
 
-        {accountMode === "new" && (
-          <div className="glass-inset-panel rounded-2xl p-4 space-y-3">
-            <p className="text-xs font-semibold text-slate-600">
-              Create account with ID &amp; password, then attach it to this order
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-gray-600">User ID (Username) *</label>
-                <input
-                  value={newUserDraft.username}
-                  onChange={(e) => setNewUserDraft({ ...newUserDraft, username: e.target.value })}
-                  placeholder="e.g. rahul_sharma"
-                  className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-gray-600">Mobile Number *</label>
-                <input
-                  value={newUserDraft.mobileNumber}
-                  maxLength={10}
-                  placeholder="10-digit mobile number"
-                  onChange={(e) =>
-                    setNewUserDraft({ ...newUserDraft, mobileNumber: e.target.value.replace(/\D/g, "") })
-                  }
-                  className={`glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none ${
-                    newUserDraft.mobileNumber && !isNewUserMobileValid ? "glass-input-error" : ""
-                  }`}
-                />
-                {newUserDraft.mobileNumber && (
-                  <p className={`text-xs pl-0.5 ${isNewUserMobileValid ? "text-green-600" : "text-gray-400"}`}>
-                    {newUserDraft.mobileNumber.length}/10 {isNewUserMobileValid && "✓"}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-gray-600">Password *</label>
-                  <button
-                    type="button"
-                    onClick={() => setNewUserDraft({ ...newUserDraft, password: generateTempPassword() })}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold hover:bg-blue-100"
-                  >
-                    <Sparkles size={11} /> Generate
-                  </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showNewUserPass ? "text" : "password"}
-                    value={newUserDraft.password}
-                    onChange={(e) => setNewUserDraft({ ...newUserDraft, password: e.target.value })}
-                    placeholder="Min. 6 characters"
-                    className="glass-input-wrap w-full px-3 py-2.5 pr-9 rounded-xl text-sm bg-transparent focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewUserPass((v) => !v)}
-                    aria-label="Toggle password visibility"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                  >
-                    {showNewUserPass ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-gray-600">
-                  Email <span className="text-gray-400 font-normal">(optional)</span>
-                </label>
-                <input
-                  type="email"
-                  value={newUserDraft.email}
-                  onChange={(e) => setNewUserDraft({ ...newUserDraft, email: e.target.value })}
-                  placeholder="customer@example.com"
-                  className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none"
-                />
-              </div>
+          {selectedUser ? (
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-green-50 border border-green-200 text-green-800 text-xs font-bold">
+              <CheckCircle2 size={13} className="text-green-600" />
+              <span>Linked: @{selectedUser.username} · {selectedUser.mobileNumber}</span>
+              <button
+                type="button"
+                onClick={handleUnlinkUser}
+                aria-label="Unlink user"
+                className="text-green-700 hover:text-red-600 ml-0.5"
+              >
+                <X size={13} />
+              </button>
             </div>
+          ) : (
             <button
               type="button"
-              onClick={handleOpenCreateUserPrompt}
-              className="glass-shine glass-btn-primary w-full flex items-center justify-center gap-2 text-white py-2.5 rounded-full text-xs font-bold"
+              onClick={() => setCreateUserModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold hover:bg-blue-100 transition-colors"
             >
-              <UserPlus size={14} /> Create User &amp; Continue
+              <UserPlus size={13} /> New User Account
             </button>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-gray-600">Customer Name *</label>
-            <input value={customer.customerName}
-              onChange={e => setCustomer({ ...customer, customerName: e.target.value })}
-              className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none" />
+          {/* Customer Name with live user suggestions */}
+          <div ref={lookupBoxRef} className="space-y-1 relative sm:col-span-2">
+            <label className="text-xs font-semibold text-gray-600">
+              Customer Name *{" "}
+              <span className="text-gray-400 font-normal">
+                (type name or mobile to lookup existing user)
+              </span>
+            </label>
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <input
+                value={customer.customerName}
+                onFocus={() => {
+                  if (!selectedUser && customer.customerName.trim()) {
+                    setDropdownOpen(true);
+                  }
+                }}
+                onChange={(e) => handleCustomerNameChange(e.target.value)}
+                placeholder="Start typing customer name..."
+                className="glass-input-wrap w-full pl-9 pr-9 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none"
+              />
+              {searchingUsers && (
+                <Loader2 size={14} className="animate-spin absolute right-3 top-1/2 -translate-y-1/2 text-blue-600" />
+              )}
+            </div>
+
+            {dropdownOpen && !selectedUser && trimmedName.length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-1.5 z-40 rounded-2xl bg-white/95 backdrop-blur-xl border border-blue-100 shadow-xl overflow-hidden">
+                {searchingUsers && suggestions.length === 0 ? (
+                  <div className="px-4 py-3 text-xs text-gray-500 flex items-center gap-2">
+                    <Loader2 size={14} className="animate-spin text-blue-600" />
+                    Searching existing users...
+                  </div>
+                ) : suggestions.length > 0 ? (
+                  <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                    {suggestions.map((u) => {
+                      const isBlocked = !!u.isBlocked;
+                      return (
+                        <button
+                          key={u._id}
+                          type="button"
+                          disabled={isBlocked}
+                          onClick={() => applyLinkedUser(u)}
+                          className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                            isBlocked ? "opacity-50 cursor-not-allowed bg-slate-50" : "hover:bg-blue-50/80"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 text-xs font-extrabold flex items-center justify-center shrink-0">
+                              {(u.username || "U").slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-sm font-bold text-gray-900 truncate">@{u.username}</span>
+                                {isBlocked && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-bold">
+                                    Blocked
+                                  </span>
+                                )}
+                              </div>
+                              {u.email && (
+                                <p className="text-[11px] text-gray-400 truncate">{u.email}</p>
+                              )}
+                            </div>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full shrink-0">
+                            <Phone size={11} /> {u.mobileNumber}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDropdownOpen(false);
+                        setCreateUserModalOpen(true);
+                      }}
+                      className="w-full px-4 py-2.5 flex items-center gap-2 text-xs font-bold text-blue-700 bg-blue-50/50 hover:bg-blue-50 text-left"
+                    >
+                      <UserPlus size={14} /> Create new user &ldquo;{trimmedName}&rdquo; instead
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-3.5 flex items-center justify-between gap-3 flex-wrap">
+                    <span className="text-xs text-gray-500">
+                      No user found for <strong className="text-gray-800">&ldquo;{trimmedName}&rdquo;</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDropdownOpen(false);
+                        setCreateUserModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                    >
+                      <UserPlus size={13} /> Create User
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          {savedAddresses.length > 0 && (
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-semibold text-slate-600">Saved Addresses</label>
+              <div className="flex flex-wrap gap-2">
+                {savedAddresses.map((addr) => {
+                  const active = customer.deliveryAddress === addr.fullAddress;
+                  return (
+                    <button
+                      key={addr._id || addr.fullAddress}
+                      type="button"
+                      onClick={() =>
+                        setCustomer((prev) => ({
+                          ...prev,
+                          mobileNumber: addr.phone || prev.mobileNumber,
+                          deliveryAddress: addr.fullAddress || prev.deliveryAddress,
+                        }))
+                      }
+                      className={`glass-pill-option ${active ? "glass-pill-option-active" : ""}`}
+                    >
+                      {addr.name || "Address"}
+                      {addr.isDefault ? " (Default)" : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1">
             <label className="text-xs font-semibold text-gray-600">Mobile Number *</label>
             <input value={customer.mobileNumber} maxLength={10}
@@ -485,17 +459,17 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
               onChange={e => setCustomer({ ...customer, city: e.target.value })}
               className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none" />
           </div>
-          <div className="space-y-1 sm:col-span-2">
-            <label className="text-xs font-semibold text-gray-600">Delivery Address *</label>
-            <textarea rows={2} value={customer.deliveryAddress}
-              onChange={e => setCustomer({ ...customer, deliveryAddress: e.target.value })}
-              className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm resize-none bg-transparent focus:outline-none" />
-          </div>
           <div className="space-y-1">
             <label className="text-xs font-semibold text-gray-600">Pincode <span className="text-gray-400 font-normal">(optional)</span></label>
             <input value={customer.pincode} maxLength={6}
               onChange={e => setCustomer({ ...customer, pincode: e.target.value.replace(/\D/g, "") })}
               className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm bg-transparent focus:outline-none" />
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <label className="text-xs font-semibold text-gray-600">Delivery Address *</label>
+            <textarea rows={2} value={customer.deliveryAddress}
+              onChange={e => setCustomer({ ...customer, deliveryAddress: e.target.value })}
+              className="glass-input-wrap w-full px-3 py-2.5 rounded-xl text-sm resize-none bg-transparent focus:outline-none" />
           </div>
         </div>
       </div>
@@ -665,17 +639,14 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
         </button>
       </div>
 
-      <UserPickerModal
-        open={userPickerOpen}
-        selectedUserId={selectedUser?._id}
-        onSelect={applyLinkedUser}
-        onClose={() => setUserPickerOpen(false)}
-      />
-
       <CreateUserPromptModal
-        open={createUserPromptOpen}
-        draftUser={newUserDraft}
-        onCancel={() => setCreateUserPromptOpen(false)}
+        open={createUserModalOpen}
+        initialData={{
+          name: customer.customerName,
+          mobileNumber: customer.mobileNumber,
+          email: customer.email,
+        }}
+        onClose={() => setCreateUserModalOpen(false)}
         onUserCreated={handleNewUserCreated}
       />
 
