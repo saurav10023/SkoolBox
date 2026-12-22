@@ -173,6 +173,8 @@ const createOrder = asyncHandler(async (req, res) => {
     // Just create DB order — no Razorpay here
     const order = await createOrderWithRetry({
       user: req.user._id,
+      customerName: req.user?.username || null,
+      email: req.user?.email || null,
       orderItems,
       totalAmount,
       deliveryAddress,
@@ -344,6 +346,7 @@ const cancelOrder = asyncHandler(async (req, res) => {
   }
 
   await order.save();
+  await order.populate("orderItems.product", "name images");
 
   const label = getOrderLabel(order);
   notifyAdmins({

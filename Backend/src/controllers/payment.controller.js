@@ -16,15 +16,106 @@ const razorpay = new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
+const MAX_DESCRIPTION_LEN = 255;
+const MAX_NOTE_LEN = 250;
+const MAX_RECEIPT_LEN = 40;
+const ALLOWED_FLOWS = new Set(["buy_now", "cart_checkout", "order_retry", "checkout"]);
+
+const clip = (val, max) => {
+  const s = String(val ?? "").trim();
+  if (!s) return "";
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+};
+
+const getOrderLabel = (order) =>
+  order?.orderNumber
+    ? String(order.orderNumber)
+    : String(order?._id || "").slice(-6).toUpperCase();
+
+const formatItemsSummary = (items = [], maxLen = 180) => {
+  if (!Array.isArray(items) || items.length === 0) return "";
+  const parts = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const it = items[i];
+    const name = String(it?.product?.name || it?.name || "Item").trim();
+    const size = it?.size ? ` (${it.size})` : "";
+    const qty = Number(it?.quantity || 1);
+    const segment = `${name}${size} x ${qty}`;
+    const candidate = parts.length ? `${parts.join(", ")}, ${segment}` : segment;
+    if (candidate.length > maxLen) {
+      const remaining = items.length - i;
+      const suffix = parts.length ? ` +${remaining} more` : clip(segment, maxLen);
+      return clip(`${parts.join(", ")}${suffix}`, maxLen);
+    }
+    parts.push(segment);
+  }
+  return parts.join(", ");
+};
+
+const buildRazorpayOrderMeta = (order, requestedFlow) => {
+  const orderId = String(order._id);
+  const orderLabel = getOrderLabel(order);
+  const items = Array.isArray(order.orderItems) ? order.orderItems : [];
+  const itemsSummary = formatItemsSummary(items, 180);
+  const totalUnits = items.reduce((sum, it) => sum + (Number(it?.quantity) || 1), 0);
+
+  const customerName = clip(order.customerName || order.user?.username || "", MAX_NOTE_LEN);
+  const customerPhone = clip(order.phoneNumber || order.user?.mobileNumber || "", MAX_NOTE_LEN);
+  const customerEmail = clip(order.email || order.user?.email || "", MAX_NOTE_LEN);
+
+  const cleanFlow = ALLOWED_FLOWS.has(requestedFlow)
+    ? requestedFlow
+    : order.createdByAdmin
+      ? "order_retry"
+      : "checkout";
+
+  const originTag = order.createdByAdmin ? " (Store Order)" : "";
+  let description = `Order #${orderLabel}${originTag} - Skool Box`;
+  if (itemsSummary) {
+    description = `Order #${orderLabel}${originTag} - ${itemsSummary}`;
+  }
+
+  // Keep receipt <= 40 chars (Razorpay Orders API limit)
+  const rawReceipt = order.orderNumber ? `SB_${order.orderNumber}` : `receipt_${orderId}`;
+  const receipt = rawReceipt.slice(0, MAX_RECEIPT_LEN);
+
+  // Keep <= 14 keys (Razorpay Orders API limit is 15 keys, max 256 chars per value)
+  const notes = {};
+  notes.order_id = clip(orderId, MAX_NOTE_LEN);
+  if (orderLabel) notes.order_number = clip(orderLabel, MAX_NOTE_LEN);
+  notes.order_source = order.createdByAdmin ? "admin_created" : "customer_checkout";
+  notes.created_by_admin = order.createdByAdmin ? "true" : "false";
+  notes.payment_flow = clip(cleanFlow, MAX_NOTE_LEN);
+  if (customerName) notes.customer_name = customerName;
+  if (customerPhone) notes.customer_phone = customerPhone;
+  if (customerEmail) notes.customer_email = customerEmail;
+  if (itemsSummary) notes.items = clip(itemsSummary, MAX_NOTE_LEN);
+  if (items.length > 0) {
+    notes.item_count = `${items.length} ${items.length === 1 ? "item" : "items"} (${totalUnits} ${totalUnits === 1 ? "unit" : "units"})`;
+  }
+  if (order.city) notes.delivery_city = clip(order.city, MAX_NOTE_LEN);
+  if (order.deliveryAddress) notes.delivery_address = clip(order.deliveryAddress, MAX_NOTE_LEN);
+  notes.source = "skoolbox_mobile_app";
+
+  return {
+    receipt,
+    description: clip(description, MAX_DESCRIPTION_LEN),
+    notes,
+  };
+};
+
 /* ---------------- CREATE RAZORPAY ORDER ---------------- */
 const createOrderPayment = asyncHandler(async (req, res) => {
-  const { orderId } = req.body;
+  const { orderId, flow } = req.body;
 
   // fetch from DB — never trust amount from frontend
-  const order = await Order.findById(orderId);
+  const order = await Order.findById(orderId)
+    .populate("orderItems.product", "name category")
+    .populate("user", "username mobileNumber email");
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (!order.user || order.user.toString() !== req.user._id.toString()) {
+  const orderUserId = order.user?._id || order.user;
+  if (!orderUserId || orderUserId.toString() !== req.user._id.toString()) {
     throw new ApiError(403, "Unauthorized");
   }
 
@@ -48,10 +139,13 @@ const createOrderPayment = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Payment can only be initiated for placed orders");
   }
 
-const razorpayOrder = await razorpay.orders.create({
-    amount: order.totalAmount * 100,  // paise, from DB not frontend
+  const { receipt, description, notes } = buildRazorpayOrderMeta(order, flow);
+
+  const razorpayOrder = await razorpay.orders.create({
+    amount: order.totalAmount * 100, // paise, from DB not frontend
     currency: "INR",
-    receipt: `receipt_${order._id}`,  // no comma, use order _id
+    receipt,
+    notes,
   });
 
   // link Razorpay order to your DB order
@@ -64,6 +158,8 @@ const razorpayOrder = await razorpay.orders.create({
       amount: razorpayOrder.amount,
       currency: razorpayOrder.currency,
       key: process.env.RAZORPAY_KEY_ID,
+      description,
+      notes,
     }, "Razorpay order created")
   );
 });
@@ -94,6 +190,10 @@ const verifyPayment = asyncHandler(async (req, res) => {
   }
 
   if (order.paymentStatus === "paid") {
+    await order.populate([
+      { path: "orderItems.product", select: "name images" },
+      { path: "user", select: "username mobileNumber email" },
+    ]);
     return res.status(200).json(
       new ApiResponse(200, order, "Payment already verified")
     );
@@ -110,13 +210,23 @@ const verifyPayment = asyncHandler(async (req, res) => {
   }
   await order.save();
 
-  const label = order.orderNumber
-    ? `#${order.orderNumber}`
-    : `#${String(order._id).slice(-6).toUpperCase()}`;
+  checkAndNotifyLowStock(order.orderItems).catch(() => {});
 
-  notifyUser(order.user, {
+  await order.populate([
+    { path: "orderItems.product", select: "name images" },
+    { path: "user", select: "username mobileNumber email" },
+  ]);
+
+  const label = `#${getOrderLabel(order)}`;
+  const itemsPreview = formatItemsSummary(order.orderItems, 90);
+  const customerName = order.customerName || order.user?.username || "Customer";
+  const orderUserId = order.user?._id || order.user;
+
+  notifyUser(orderUserId, {
     title: "Order Confirmed",
-    body: `Payment received for order ${label}. We are preparing your items.`,
+    body: itemsPreview
+      ? `Payment of ₹${order.totalAmount} confirmed for order ${label} (${itemsPreview}). We are preparing your items.`
+      : `Payment of ₹${order.totalAmount} confirmed for order ${label}. We are preparing your items.`,
     data: {
       type: "order_confirmed",
       screen: "OrderDetail",
@@ -125,8 +235,10 @@ const verifyPayment = asyncHandler(async (req, res) => {
   }).catch(() => {});
 
   notifyAdmins({
-    title: "New Paid Order",
-    body: `Order ${label} (₹${order.totalAmount}) has been placed and paid.`,
+    title: order.createdByAdmin ? "Store Order Paid" : "New Paid Order",
+    body: itemsPreview
+      ? `${customerName} paid ₹${order.totalAmount} for ${order.createdByAdmin ? "store order" : "order"} ${label} (${itemsPreview}).`
+      : `${customerName} paid ₹${order.totalAmount} for ${order.createdByAdmin ? "store order" : "order"} ${label}.`,
     data: {
       type: "new_order",
       screen: "Admin",
@@ -134,8 +246,6 @@ const verifyPayment = asyncHandler(async (req, res) => {
       orderId: String(order._id),
     },
   }).catch(() => {});
-
-  checkAndNotifyLowStock(order.orderItems).catch(() => {});
 
   return res.status(200).json(
     new ApiResponse(200, order, "Payment verified successfully")
@@ -162,6 +272,10 @@ const handlePaymentFailure = asyncHandler(async (req, res) => {
   }
 
   if (order.paymentStatus === "failed" || order.orderStatus === "cancelled") {
+    await order.populate([
+      { path: "orderItems.product", select: "name images" },
+      { path: "user", select: "username mobileNumber email" },
+    ]);
     return res.status(200).json(
       new ApiResponse(200, order, "Payment failure already recorded")
     );
@@ -178,11 +292,15 @@ const handlePaymentFailure = asyncHandler(async (req, res) => {
   order.orderStatus = "cancelled";
   await order.save();
 
-  const label = order.orderNumber
-    ? `#${order.orderNumber}`
-    : `#${String(order._id).slice(-6).toUpperCase()}`;
+  await order.populate([
+    { path: "orderItems.product", select: "name images" },
+    { path: "user", select: "username mobileNumber email" },
+  ]);
 
-  notifyUser(order.user, {
+  const label = `#${getOrderLabel(order)}`;
+  const orderUserId = order.user?._id || order.user;
+
+  notifyUser(orderUserId, {
     title: "Payment Failed",
     body: `Payment did not complete for order ${label}. You can retry from My Orders.`,
     data: {

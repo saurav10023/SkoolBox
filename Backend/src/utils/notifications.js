@@ -134,7 +134,7 @@ export async function checkAndNotifyLowStock(items, threshold = DEFAULT_LOW_STOC
     const productIds = [
       ...new Set(
         items
-          .map((item) => item?.productId || item?.product)
+          .map((item) => item?.productId || item?.product?._id || item?.product)
           .filter(Boolean)
           .map((id) => String(id))
       ),
@@ -150,7 +150,7 @@ export async function checkAndNotifyLowStock(items, threshold = DEFAULT_LOW_STOC
     const seenKeys = new Set();
 
     for (const item of items) {
-      const pid = String(item?.productId || item?.product || "");
+      const pid = String(item?.productId || item?.product?._id || item?.product || "");
       const sizeName = item?.size ? String(item.size) : "";
       if (!pid || !sizeName) continue;
 
