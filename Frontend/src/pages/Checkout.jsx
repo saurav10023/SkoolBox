@@ -737,6 +737,13 @@ export default function Checkout() {
                       className="text-blue-600 font-semibold hover:text-blue-700 hover:underline transition-colors"
                     >
                       Terms of Service
+                    </Link>{" "}
+                    and{" "}
+                    <Link
+                      to="/privacy"
+                      className="text-blue-600 font-semibold hover:text-blue-700 hover:underline transition-colors"
+                    >
+                      Privacy Policy
                     </Link>
                     .
                   </p>

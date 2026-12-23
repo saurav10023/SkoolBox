@@ -505,6 +505,10 @@ export default function Register() {
                 By creating an account, you confirm you are 18+ and agree to our{" "}
                 <Link to="/terms" className="font-semibold text-blue-600 hover:underline">
                   Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link to="/privacy" className="font-semibold text-blue-600 hover:underline">
+                  Privacy Policy
                 </Link>
                 .
               </p>

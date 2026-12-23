@@ -863,6 +863,25 @@ export default function Profile() {
           </div>
         </Reveal>
 
+        <Reveal delay={280}>
+          <div className="glass-card rounded-2xl px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-gray-500">
+            <span>Manage data, privacy, or request account deletion anytime.</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link to="/delete-account" className="font-semibold text-blue-600 hover:underline">
+                Account &amp; Data Deletion
+              </Link>
+              <span className="text-gray-300" aria-hidden="true">·</span>
+              <Link to="/privacy" className="font-semibold text-blue-600 hover:underline">
+                Privacy Policy
+              </Link>
+              <span className="text-gray-300" aria-hidden="true">·</span>
+              <Link to="/terms" className="font-semibold text-blue-600 hover:underline">
+                Terms of Service
+              </Link>
+            </div>
+          </div>
+        </Reveal>
+
       </div>
     </div>
   );

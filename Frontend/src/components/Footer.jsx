@@ -21,6 +21,8 @@ const quickLinks = [
   { label: "Cart", to: "/cart" },
   { label: "My orders", to: "/profile" },
   { label: "Terms of Service", to: "/terms" },
+  { label: "Privacy Policy", to: "/privacy" },
+  { label: "Account Deletion", to: "/delete-account" },
 ];
 
 const WhatsAppIcon = ({ className }) => (
@@ -182,6 +184,14 @@ const Footer = () => {
               <span className="hidden sm:inline text-gray-600" aria-hidden="true">·</span>
               <Link to="/terms" className="fb-focus text-gray-300 hover:text-blue-400 font-medium transition-colors rounded">
                 Terms of Service
+              </Link>
+              <span className="text-gray-600" aria-hidden="true">·</span>
+              <Link to="/privacy" className="fb-focus text-gray-300 hover:text-blue-400 font-medium transition-colors rounded">
+                Privacy Policy
+              </Link>
+              <span className="text-gray-600" aria-hidden="true">·</span>
+              <Link to="/delete-account" className="fb-focus text-gray-300 hover:text-blue-400 font-medium transition-colors rounded">
+                Account Deletion
               </Link>
             </div>
             <div className="flex items-center gap-4">

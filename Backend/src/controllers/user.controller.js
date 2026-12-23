@@ -5,6 +5,7 @@ import bcrypt from "bcrypt";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { User } from "../models/user.model.js";
+import { Cart } from "../models/cart.model.js";
 import { uploadOnCloudinary } from "../utils/cloudinary.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { OtpSession } from "../models/OtpSession.model.js";
@@ -442,6 +443,12 @@ const loginUser = asyncHandler(async (req, res) => {
       )
     );
 });
+const COOKIE_CLEAR_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "none"
+};
+
 /* ----------------------------------------------------- */
 /* LOGOUT USER */
 /* ----------------------------------------------------- */
@@ -458,16 +465,10 @@ const logoutUser = asyncHandler(async (req, res) => {
     { new: true }
   );
 
-  const options = {
-  httpOnly: true,
-  secure: true,
-  sameSite: "none"
-};
-
   return res
     .status(200)
-    .clearCookie("accessToken", options)
-    .clearCookie("refreshToken", options)
+    .clearCookie("accessToken", COOKIE_CLEAR_OPTIONS)
+    .clearCookie("refreshToken", COOKIE_CLEAR_OPTIONS)
     .json(new ApiResponse(200, {}, "User logged out successfully"));
 });
 
@@ -1011,6 +1012,42 @@ const deleteUser = asyncHandler(async (req, res) => {
 });
 
 /* ----------------------------------------------------- */
+/* DELETE OWN ACCOUNT — Authenticated user               */
+/* ----------------------------------------------------- */
+const deleteMyAccount = asyncHandler(async (req, res) => {
+  const password = req.body?.password;
+  if (!password || typeof password !== "string") {
+    throw new ApiError(400, "Current password is required to delete your account");
+  }
+
+  const user = await User.findById(req.user._id).select("+password");
+  if (!user) {
+    throw new ApiError(404, "User not found");
+  }
+  if (user.role === "admin") {
+    throw new ApiError(403, "Admin accounts cannot be self-deleted");
+  }
+
+  const isPasswordValid = await user.isPasswordCorrect(password);
+  if (!isPasswordValid) {
+    throw new ApiError(401, "Incorrect password");
+  }
+
+  // Clean up ephemeral user records; keep order/payment documents for legal/accounting retention
+  await Promise.all([
+    Cart.deleteMany({ user: user._id }),
+    OtpSession.deleteMany({ mobileNumber: user.mobileNumber }),
+    User.findByIdAndDelete(user._id)
+  ]);
+
+  return res
+    .status(200)
+    .clearCookie("accessToken", COOKIE_CLEAR_OPTIONS)
+    .clearCookie("refreshToken", COOKIE_CLEAR_OPTIONS)
+    .json(new ApiResponse(200, {}, "Account deleted successfully"));
+});
+
+/* ----------------------------------------------------- */
 /* SUPERUSER ALLOWLIST — only these usernames can
    promote/demote admins. Edit as needed.                */
 /* ----------------------------------------------------- */
@@ -1155,7 +1192,9 @@ export {
   refreshAccessToken,
   getAllUsers,
   toggleBlockUser,
-  deleteUser,changePassword,
+  deleteUser,
+  deleteMyAccount,
+  changePassword,
   removeAvatar,
   resetUserPassword,
   requestPasswordReset ,

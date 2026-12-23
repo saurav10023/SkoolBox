@@ -18,6 +18,8 @@ const Checkout = lazy(() => import('./pages/Checkout.jsx'))
 const OrderDetail = lazy(() => import('./pages/OrderDetails.jsx'))
 const Products = lazy(() => import('./pages/Products.jsx'))
 const Terms = lazy(() => import('./pages/Terms.jsx'))
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy.jsx'))
+const AccountDeletion = lazy(() => import('./pages/AccountDeletion.jsx'))
 
 const PageLoader = (
   <div className="min-h-[60vh] flex items-center justify-center">
@@ -45,7 +47,11 @@ const router = createBrowserRouter([
         {path:"/checkout" , element: withSuspense(<Checkout/>)},
         {path:"/orders/:id", element: withSuspense(<OrderDetail/>)},
         {path:"/products", element: withSuspense(<Products/>)},
-        {path:"/terms", element: withSuspense(<Terms/>)}
+        {path:"/terms", element: withSuspense(<Terms/>)},
+        {path:"/privacy", element: withSuspense(<PrivacyPolicy/>)},
+        {path:"/privacy-policy", element: withSuspense(<PrivacyPolicy/>)},
+        {path:"/delete-account", element: withSuspense(<AccountDeletion/>)},
+        {path:"/account-deletion", element: withSuspense(<AccountDeletion/>)}
       ]
     }
   ])

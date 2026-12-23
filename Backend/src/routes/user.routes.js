@@ -13,6 +13,7 @@ import {
   getAllUsers,
   toggleBlockUser,
   deleteUser,
+  deleteMyAccount,
   changePassword,
   removeAvatar,
   resetUserPassword,
@@ -100,6 +101,8 @@ router.patch(
 router.post("/change-password", verifyjwt, changePassword);
 
 router.delete("/remove-avatar", verifyjwt, removeAvatar);
+
+router.delete("/delete-account", verifyjwt, deleteMyAccount);
 
 router.post("/fcm-token", verifyjwt, registerFcmToken);
 
