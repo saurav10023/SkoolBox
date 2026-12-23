@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   MapPin, Phone, Plus, CheckCircle, AlertCircle,
   ChevronRight, ShoppingBag, Loader2, Tag, X, ShieldCheck, Star, Zap, CreditCard
@@ -730,8 +730,15 @@ export default function Checkout() {
                     }
                   </button>
 
-                  <p className="text-xs text-center text-gray-400">
-                    By placing order you agree to our terms
+                  <p className="text-xs text-center text-gray-500 leading-relaxed">
+                    By placing an order, you confirm you are 18+ and agree to our{" "}
+                    <Link
+                      to="/terms"
+                      className="text-blue-600 font-semibold hover:text-blue-700 hover:underline transition-colors"
+                    >
+                      Terms of Service
+                    </Link>
+                    .
                   </p>
                 </div>
               </div>

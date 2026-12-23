@@ -17,6 +17,7 @@ const ForgotPassword = lazy(() => import('./pages/ForgetPassword.jsx'))
 const Checkout = lazy(() => import('./pages/Checkout.jsx'))
 const OrderDetail = lazy(() => import('./pages/OrderDetails.jsx'))
 const Products = lazy(() => import('./pages/Products.jsx'))
+const Terms = lazy(() => import('./pages/Terms.jsx'))
 
 const PageLoader = (
   <div className="min-h-[60vh] flex items-center justify-center">
@@ -43,7 +44,8 @@ const router = createBrowserRouter([
         {path:"/forgotpassword", element: withSuspense(<ForgotPassword/>)},
         {path:"/checkout" , element: withSuspense(<Checkout/>)},
         {path:"/orders/:id", element: withSuspense(<OrderDetail/>)},
-        {path:"/products", element: withSuspense(<Products/>)}
+        {path:"/products", element: withSuspense(<Products/>)},
+        {path:"/terms", element: withSuspense(<Terms/>)}
       ]
     }
   ])

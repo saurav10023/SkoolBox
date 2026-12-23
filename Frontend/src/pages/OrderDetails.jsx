@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, Package, MapPin, Phone, CreditCard,
   Clock, CheckCircle, Truck, XCircle, AlertCircle,
@@ -663,7 +663,10 @@ export default function OrderDetail() {
                 <div>
                   <p className="text-sm font-bold text-gray-800">Need to cancel?</p>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    You can cancel this order as it hasn't been shipped yet.
+                    You can cancel this order before delivery.{" "}
+                    <Link to="/terms#cancellation" className="text-blue-600 font-semibold hover:underline">
+                      Cancellation &amp; refund terms
+                    </Link>
                   </p>
                 </div>
                 <button

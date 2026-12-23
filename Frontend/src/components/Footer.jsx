@@ -20,6 +20,7 @@ const quickLinks = [
   { label: "Stationery", to: "/#stationery" },
   { label: "Cart", to: "/cart" },
   { label: "My orders", to: "/profile" },
+  { label: "Terms of Service", to: "/terms" },
 ];
 
 const WhatsAppIcon = ({ className }) => (
@@ -176,7 +177,13 @@ const Footer = () => {
 
           {/* Bottom bar */}
           <div className="border-t border-white/10 px-5 sm:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-500">
-            <p className="text-center sm:text-left">© {now.getFullYear()} Skool Box Store. All rights reserved.</p>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-center sm:text-left">
+              <p>© {now.getFullYear()} Skool Box Store. All rights reserved.</p>
+              <span className="hidden sm:inline text-gray-600" aria-hidden="true">·</span>
+              <Link to="/terms" className="fb-focus text-gray-300 hover:text-blue-400 font-medium transition-colors rounded">
+                Terms of Service
+              </Link>
+            </div>
             <div className="flex items-center gap-4">
               <p>
                 Developed by{" "}

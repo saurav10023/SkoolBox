@@ -501,6 +501,13 @@ export default function Register() {
                   ? <><Loader2 size={15} className="animate-spin" /> Creating account...</>
                   : <>Create Account <ArrowRight size={16} /></>}
               </button>
+              <p className="text-xs text-center text-gray-500 leading-relaxed pt-1">
+                By creating an account, you confirm you are 18+ and agree to our{" "}
+                <Link to="/terms" className="font-semibold text-blue-600 hover:underline">
+                  Terms of Service
+                </Link>
+                .
+              </p>
             </form>
           )}
 
