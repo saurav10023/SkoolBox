@@ -4,12 +4,14 @@ import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
 import API, { getErrorMessage } from '@/api/axios';
+import { dedupeProducts, getCategoryQueryAliases, normalizeCategory } from '@/utils/product';
 import storage from '@/utils/storage';
 
 const EMPTY_LIST = [];
 
 export default function useCategoryProducts(category, failMessage) {
-  const cacheKey = `products:category:${category}`;
+  const normalizedCategory = normalizeCategory(category);
+  const cacheKey = `products:category:${normalizedCategory}`;
   const [manualError, setManualError] = useState('');
   const initialCacheRef = useRef(undefined);
   if (initialCacheRef.current === undefined) {
@@ -17,12 +19,17 @@ export default function useCategoryProducts(category, failMessage) {
   }
 
   const query = useQuery({
-    queryKey: ['products', 'category', category],
+    queryKey: ['products', 'category', normalizedCategory],
     queryFn: async () => {
-      const res = await API.get('/api/v1/products', {
-        params: { category, available: 'true' },
-      });
-      const list = res.data?.data || [];
+      const aliases = getCategoryQueryAliases(normalizedCategory);
+      const responses = await Promise.all(
+        aliases.map(cat =>
+          API.get('/api/v1/products', {
+            params: { category: cat, available: 'true' },
+          }),
+        ),
+      );
+      const list = dedupeProducts(responses.map(res => res.data?.data || []));
       storage.setCachedQuery(cacheKey, list);
       return list;
     },

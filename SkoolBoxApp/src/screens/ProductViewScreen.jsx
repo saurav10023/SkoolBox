@@ -32,7 +32,11 @@ import { useCart } from '@/context/CartContext';
 import Footer from '@/components/Footer';
 import Pulse from '@/components/Pulse';
 import WhatsAppIcon from '@/components/WhatsappIcon';
-import { isProductOutOfStock } from '@/utils/product';
+import {
+  getVariantTerm,
+  isProductOutOfStock,
+  normalizeCategory,
+} from '@/utils/product';
 
 // FULL international format, country code included, no "+", spaces or dashes.
 const WHATSAPP_NUMBER = '917004335880';
@@ -86,7 +90,17 @@ export default function ProductViewScreen() {
     (async () => {
       try {
         const res = await API.get(`/api/v1/products/${id}`);
-        if (!cancelled) setProduct(res.data.data);
+        if (!cancelled) {
+          const item = res.data.data;
+          setProduct(item);
+          if (
+            normalizeCategory(item?.category) === 'stationery' &&
+            item?.sizes?.length === 1 &&
+            item.sizes[0]?.size
+          ) {
+            setSelectedSize(item.sizes[0].size);
+          }
+        }
       } catch (err) {
         if (!cancelled) setError(getErrorMessage(err, 'Failed to load product'));
       } finally {
@@ -107,14 +121,16 @@ export default function ProductViewScreen() {
   const isAvailable = product?.isAvailable !== false;
   const canTransact = isAvailable && !outOfStock && !selectedSizeOutOfStock;
 
+  const variantTerm = getVariantTerm(product?.category);
+
   /* ───────── WhatsApp ───────── */
   const getWhatsAppMessage = () => {
     if (!product) return '';
-    const sizeText = selectedSize ? ` (Size: ${selectedSize})` : '';
+    const sizeText = selectedSize ? ` (${variantTerm.singular}: ${selectedSize})` : '';
     const reason = !isAvailable
       ? 'unavailable'
       : selectedSizeOutOfStock
-        ? `out of stock in size ${selectedSize}`
+        ? `out of stock in ${variantTerm.lower} ${selectedSize}`
         : 'out of stock';
     return (
       `Hi! I'm interested in *${product.name}*${sizeText}, but it currently shows as ${reason} in the app.\n\n` +
@@ -334,11 +350,11 @@ export default function ProductViewScreen() {
 
               {!!product.description && <Text style={styles.desc}>{product.description}</Text>}
 
-              {/* Sizes */}
+              {/* Options / Sizes */}
               {sizes.length > 0 && (
                 <View style={{ gap: 6 }}>
                   <Text style={styles.label}>
-                    Select Size
+                    Select {variantTerm.singular}
                     {selectedSize ? (
                       <Text style={{ color: maxQuantity > 0 ? '#16A34A' : '#DC2626', fontSize: 12 }}>
                         {'  '}
@@ -378,7 +394,11 @@ export default function ProductViewScreen() {
                       );
                     })}
                   </View>
-                  {!selectedSize && <Text style={styles.hint}>Please select a size to continue</Text>}
+                  {!selectedSize && (
+                    <Text style={styles.hint}>
+                      Please select {variantTerm.lower === 'option' ? 'an option' : 'a size'} to continue
+                    </Text>
+                  )}
                 </View>
               )}
 

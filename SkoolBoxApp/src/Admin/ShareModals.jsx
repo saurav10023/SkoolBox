@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -15,8 +16,10 @@ import {
   CheckCircle2,
   FileDown,
   KeyRound,
+  Link2,
   MapPin,
   Phone,
+  RefreshCw,
   Share2,
   ShieldAlert,
   ShieldCheck,
@@ -24,7 +27,7 @@ import {
   User,
   X,
 } from 'lucide-react-native';
-import { getErrorMessage } from '@/api/axios';
+import API, { getErrorMessage } from '@/api/axios';
 import { generateInvoice } from '@/utils/generateInvoice';
 
 const formatCurrency = amount => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
@@ -98,9 +101,18 @@ export async function shareOrderSummary(order) {
     `Order #${orderLabel}`,
     `Customer: ${order.customerName || 'Customer'}${order.phoneNumber ? ` (${order.phoneNumber})` : ''}`,
     ...(itemLines.length > 0 ? ['Items:', ...itemLines] : []),
+    ...(Number(order.discountAmount) > 0
+      ? [
+          `Subtotal: ${formatCurrency(order.subtotalAmount ?? Number(order.totalAmount || 0) + Number(order.discountAmount || 0))}`,
+          `Discount: -${formatCurrency(order.discountAmount)}`,
+        ]
+      : []),
     `Total: ${formatCurrency(order.totalAmount)}`,
     `Status: ${formatStatusLabel(order.orderStatus || 'placed')}`,
     `Payment: ${payMethodText} (${formatStatusLabel(order.paymentStatus || 'pending')})`,
+    ...(order.razorpayPaymentLinkUrl && order.paymentStatus !== 'paid'
+      ? ['', `Pay online here: ${order.razorpayPaymentLinkUrl}`]
+      : []),
     ...(addressLine ? [`Delivery: ${addressLine}`] : []),
   ];
 
@@ -249,13 +261,87 @@ export function CreatedOrderModal({ visible, order, onClose }) {
   const insets = useSafeAreaInsets();
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [pdfError, setPdfError] = useState('');
+  const [paymentLinkUrl, setPaymentLinkUrl] = useState(order?.razorpayPaymentLinkUrl || '');
+  const [paymentStatus, setPaymentStatus] = useState(order?.paymentStatus || 'pending');
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkFeedback, setLinkFeedback] = useState('');
 
   useEffect(() => {
     if (visible) {
       setGeneratingPdf(false);
       setPdfError('');
+      setPaymentLinkUrl(order?.razorpayPaymentLinkUrl || '');
+      setPaymentStatus(order?.paymentStatus || 'pending');
+      setLinkBusy(false);
+      setLinkFeedback('');
     }
   }, [visible, order]);
+
+  const activeOrder = order
+    ? {
+        ...order,
+        razorpayPaymentLinkUrl: paymentLinkUrl || order.razorpayPaymentLinkUrl,
+        paymentStatus,
+      }
+    : null;
+
+  const handleGenerateLink = async () => {
+    if (!order?._id || linkBusy) return;
+    setLinkBusy(true);
+    setLinkFeedback('');
+    try {
+      const res = await API.post(`/api/v1/payment/admin/payment-link/${order._id}`);
+      const url = res.data?.data?.paymentLinkUrl || '';
+      setPaymentLinkUrl(url);
+      setLinkFeedback('Payment link ready to share.');
+    } catch (err) {
+      setLinkFeedback(getErrorMessage(err, 'Could not generate payment link.'));
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const handleSyncLink = async () => {
+    if (!order?._id || linkBusy) return;
+    setLinkBusy(true);
+    setLinkFeedback('');
+    try {
+      const res = await API.post(`/api/v1/payment/admin/payment-link/${order._id}/sync`);
+      const data = res.data?.data || {};
+      if (data.paymentStatus) setPaymentStatus(data.paymentStatus);
+      setLinkFeedback(
+        data.paid
+          ? 'Payment confirmed as Paid!'
+          : `Current link status: ${data.linkStatus || 'pending'}`,
+      );
+    } catch (err) {
+      setLinkFeedback(getErrorMessage(err, 'Could not sync payment status.'));
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const handleSharePaymentLink = async () => {
+    if (!paymentLinkUrl) return;
+    try {
+      await Share.share({
+        title: `Pay for Skool Box Order #${orderLabel}`,
+        message: `Please complete your payment of ${formatCurrency(order.totalAmount)} for Skool Box Order #${orderLabel}:\n${paymentLinkUrl}`,
+      });
+    } catch {
+      // dismissed
+    }
+  };
+
+  const handleWhatsAppLink = async () => {
+    if (!paymentLinkUrl) return;
+    const digits = String(order?.phoneNumber || '').replace(/\D/g, '').slice(-10);
+    const msg = encodeURIComponent(
+      `Hi ${order?.customerName || ''}, please pay ${formatCurrency(order?.totalAmount)} for your Skool Box Order #${orderLabel} using this secure Razorpay link:\n${paymentLinkUrl}`,
+    );
+    const url = digits.length === 10 ? `https://wa.me/91${digits}?text=${msg}` : `https://wa.me/?text=${msg}`;
+    await Linking.openURL(url).catch(() => {});
+  };
 
   const handleClose = () => {
     if (generatingPdf) return;
@@ -397,6 +483,24 @@ export function CreatedOrderModal({ visible, order, onClose }) {
                     </>
                   )}
 
+                  {Number(order.discountAmount) > 0 && (
+                    <>
+                      <View style={styles.credDivider} />
+                      <View style={styles.credRow}>
+                        <Text style={styles.credLabel}>Subtotal</Text>
+                        <Text style={styles.credValue}>
+                          {formatCurrency(order.subtotalAmount ?? Number(order.totalAmount || 0) + Number(order.discountAmount || 0))}
+                        </Text>
+                      </View>
+                      <View style={styles.credRow}>
+                        <Text style={styles.credLabel}>Discount</Text>
+                        <Text style={styles.discountValue}>
+                          -{formatCurrency(order.discountAmount)}
+                        </Text>
+                      </View>
+                    </>
+                  )}
+
                   <View style={styles.credDivider} />
                   <View style={styles.credRow}>
                     <Text style={styles.credLabel}>Total</Text>
@@ -406,6 +510,79 @@ export function CreatedOrderModal({ visible, order, onClose }) {
                   </View>
                 </View>
 
+                {order.paymentMethod === 'online' && Number(order.totalAmount || 0) >= 1 && (
+                  <View style={styles.payLinkCard}>
+                    <View style={styles.payLinkHeader}>
+                      <Link2 size={15} color="#1D4ED8" />
+                      <Text style={styles.payLinkTitle}>
+                        {paymentStatus === 'paid'
+                          ? 'Online Payment Confirmed (Paid)'
+                          : 'Razorpay Payment Link'}
+                      </Text>
+                    </View>
+                    {paymentStatus === 'paid' ? (
+                      <Text style={styles.payLinkPaidText}>
+                        Customer payment has been verified and recorded.
+                      </Text>
+                    ) : paymentLinkUrl ? (
+                      <>
+                        <Text style={styles.payLinkUrl} selectable numberOfLines={2}>
+                          {paymentLinkUrl}
+                        </Text>
+                        <View style={styles.payLinkBtns}>
+                          <Pressable
+                            onPress={handleSharePaymentLink}
+                            disabled={linkBusy}
+                            style={styles.payLinkActionBtn}
+                          >
+                            <Share2 size={14} color="#1D4ED8" />
+                            <Text style={styles.payLinkActionText}>Share Link</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={handleWhatsAppLink}
+                            disabled={linkBusy}
+                            style={styles.payLinkWaBtn}
+                          >
+                            <Text style={styles.payLinkWaText}>Send on WhatsApp</Text>
+                          </Pressable>
+                        </View>
+                        <Pressable
+                          onPress={handleSyncLink}
+                          disabled={linkBusy}
+                          style={styles.syncBtn}
+                        >
+                          {linkBusy ? (
+                            <ActivityIndicator size="small" color="#0F766E" />
+                          ) : (
+                            <RefreshCw size={14} color="#0F766E" />
+                          )}
+                          <Text style={styles.syncBtnText}>
+                            {linkBusy ? 'Checking...' : 'Verify / Sync Payment'}
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable
+                        onPress={handleGenerateLink}
+                        disabled={linkBusy}
+                        style={styles.genLinkBtn}
+                      >
+                        {linkBusy ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Link2 size={14} color="#FFFFFF" />
+                        )}
+                        <Text style={styles.genLinkText}>
+                          {linkBusy ? 'Generating link...' : 'Generate Razorpay Link'}
+                        </Text>
+                      </Pressable>
+                    )}
+                    {!!linkFeedback && (
+                      <Text style={styles.linkFeedback}>{linkFeedback}</Text>
+                    )}
+                  </View>
+                )}
+
                 {!!pdfError && (
                   <View style={styles.errorBanner}>
                     <ShieldAlert size={14} color="#B91C1C" />
@@ -414,7 +591,7 @@ export function CreatedOrderModal({ visible, order, onClose }) {
                 )}
 
                 <Pressable
-                  onPress={() => shareOrderSummary(order)}
+                  onPress={() => shareOrderSummary(activeOrder)}
                   disabled={generatingPdf}
                   style={({ pressed }) => [
                     styles.shareBtn,
@@ -668,4 +845,67 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
   },
+  discountValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  payLinkCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+    padding: 12,
+    gap: 8,
+  },
+  payLinkHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  payLinkTitle: { fontSize: 13, fontWeight: '700', color: '#1E3A8A' },
+  payLinkUrl: { fontSize: 12, color: '#2563EB', fontWeight: '600' },
+  payLinkPaidText: { fontSize: 12, color: '#15803D', fontWeight: '600' },
+  payLinkBtns: { flexDirection: 'row', gap: 8 },
+  payLinkActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 38,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  payLinkActionText: { fontSize: 12, fontWeight: '700', color: '#1D4ED8' },
+  payLinkWaBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 38,
+    borderRadius: 10,
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  payLinkWaText: { fontSize: 12, fontWeight: '700', color: '#15803D' },
+  syncBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 36,
+    borderRadius: 10,
+    backgroundColor: '#CCFBF1',
+  },
+  syncBtnText: { fontSize: 12, fontWeight: '700', color: '#0F766E' },
+  genLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 40,
+    borderRadius: 10,
+    backgroundColor: '#2563EB',
+  },
+  genLinkText: { fontSize: 12, fontWeight: '700', color: '#FFFFFF' },
+  linkFeedback: { fontSize: 11, color: '#475569', fontWeight: '600' },
 });

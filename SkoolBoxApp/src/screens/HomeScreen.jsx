@@ -3,11 +3,12 @@
 // Home reports its scroll position via NavbarContext's native Animated.Value (no re-renders on scroll).
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { InteractionManager, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { useNavbarState } from '@/context/NavbarContext';
 import Hero from '@/components/Hero';
 import UniformSection from '@/components/UniformSection';
+import StationerySection from '@/components/StationerySection';
 import BagSection from '@/components/BagSection';
 import SocksSection from '@/components/SocksSection';
 import Footer from '@/components/Footer';
@@ -18,6 +19,7 @@ export default function HomeScreen() {
 
   const scrollRef = useRef(null);
   const uniformRef = useRef(null);
+  const stationeryRef = useRef(null);
   const socksRef = useRef(null);
   const bagRef = useRef(null);
   const positions = useRef({});
@@ -40,6 +42,7 @@ export default function HomeScreen() {
     try {
       await Promise.allSettled([
         uniformRef.current?.refetch?.(),
+        stationeryRef.current?.refetch?.(),
         socksRef.current?.refetch?.(),
         bagRef.current?.refetch?.(),
       ]);
@@ -50,8 +53,7 @@ export default function HomeScreen() {
   }, []);
 
   const scrollToSection = useCallback(id => {
-    const key = id === 'stationery' ? 'socks' : id; // until Stationery is ported
-    const y = positions.current[key];
+    const y = positions.current[id];
     if (typeof y !== 'number') return;
     scrollRef.current?.scrollTo({ x: 0, y: Math.max(0, y), animated: true });
   }, []);
@@ -80,10 +82,10 @@ export default function HomeScreen() {
   useEffect(() => {
     const id = route.params?.scrollTo;
     if (!id) return undefined;
-    const task = InteractionManager.runAfterInteractions(() => {
+    const timer = setTimeout(() => {
       scrollFnRef.current(id);
-    });
-    return () => task.cancel();
+    }, 80);
+    return () => clearTimeout(timer);
   }, [route.params?.scrollTo]);
 
   const onScroll = useCallback(
@@ -96,6 +98,9 @@ export default function HomeScreen() {
 
   const trackUniform = useCallback(e => {
     positions.current.uniform = e.nativeEvent.layout.y;
+  }, []);
+  const trackStationery = useCallback(e => {
+    positions.current.stationery = e.nativeEvent.layout.y;
   }, []);
   const trackSocks = useCallback(e => {
     positions.current.socks = e.nativeEvent.layout.y;
@@ -124,6 +129,9 @@ export default function HomeScreen() {
         <Hero onSectionPress={scrollToSection} onRefresh={handleRefresh} refreshing={refreshing} />
         <View collapsable={false} onLayout={trackUniform}>
           <UniformSection ref={uniformRef} />
+        </View>
+        <View collapsable={false} onLayout={trackStationery}>
+          <StationerySection ref={stationeryRef} />
         </View>
         <View collapsable={false} onLayout={trackSocks}>
           <SocksSection ref={socksRef} />

@@ -3,10 +3,12 @@ import React from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Boxes, Eye, EyeOff, Pencil, Trash2, Users } from 'lucide-react-native';
 import AdminSheet, { sheetStyles } from './AdminSheet';
+import { getVariantTerm } from '@/utils/product';
 import { COLORS, formatAmount, getCategory, getSizeColor, getStockStatus, titleCase } from './productUtils';
 
 export default function ProductDetailSheet({ product, busy, onClose, onAction, onToggle }) {
   const status = getStockStatus(product);
+  const variantTerm = getVariantTerm(product.category);
 
   return (
     <AdminSheet
@@ -39,7 +41,7 @@ export default function ProductDetailSheet({ product, busy, onClose, onAction, o
       {status.sizes.length > 0 && (
         <View style={styles.table}>
           <View style={[styles.tableRow, styles.tableHead]}>
-            <Text style={[styles.cell, styles.headText]}>Size</Text>
+            <Text style={[styles.cell, styles.headText]}>{variantTerm.singular}</Text>
             <Text style={[styles.cell, styles.headText]}>Price</Text>
             <Text style={[styles.cell, styles.headText, styles.right]}>Stock</Text>
           </View>

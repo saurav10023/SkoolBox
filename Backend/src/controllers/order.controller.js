@@ -593,7 +593,7 @@ const createOrderAdmin = asyncHandler(async (req, res) => {
     city,
     pincode,
     orderItems,
-    totalAmount,
+    discountAmount,
     orderStatus,
     paymentMethod,
     paymentStatus,
@@ -674,12 +674,26 @@ const createOrderAdmin = asyncHandler(async (req, res) => {
       finalOrderItems.push({ product: product._id, quantity: qty, price: safePrice, size });
     }
 
+    const safeDiscount =
+      discountAmount === undefined || discountAmount === null || discountAmount === ""
+        ? 0
+        : Number(discountAmount);
+    if (!Number.isFinite(safeDiscount) || safeDiscount < 0) {
+      throw new ApiError(400, "Discount amount must be a non-negative number");
+    }
+    if (safeDiscount > computedTotal) {
+      throw new ApiError(400, "Discount amount cannot exceed subtotal");
+    }
+    const finalTotal = Math.max(0, Math.round((computedTotal - safeDiscount) * 100) / 100);
+
     const order = await createOrderWithRetry({
       user: linkedUser ? linkedUser._id : null,
       customerName: resolvedCustomerName,
       email: resolvedEmail,
       orderItems: finalOrderItems,
-      totalAmount: totalAmount != null ? totalAmount : computedTotal,
+      subtotalAmount: computedTotal,
+      discountAmount: Math.round(safeDiscount * 100) / 100,
+      totalAmount: finalTotal,
       deliveryAddress: String(deliveryAddress).trim(),
       city: String(city).trim(),
       pincode: pincode ? String(pincode).trim() : null,

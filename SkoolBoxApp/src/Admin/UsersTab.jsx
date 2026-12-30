@@ -1,34 +1,12 @@
 // src/admin/UsersTab.jsx
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Image,
-  Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+  ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Modal, Pressable,
+  Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AlertCircle,
-  Ban,
-  ChevronDown,
-  Eye,
-  EyeOff,
-  Receipt,
-  RefreshCw,
-  Search,
-  SearchX,
-  ShieldCheck,
-  ShieldOff,
-  Trash2,
-  UserPlus,
-  Users,
-  X,
+  AlertCircle, Ban, ChevronDown, Eye, EyeOff, Receipt, RefreshCw, Search,
+  ShieldCheck, ShieldOff, Trash2, UserPlus, Users, X,
 } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
 import { useAuth } from '@/context/AuthContext';
@@ -36,75 +14,79 @@ import Pulse from '@/components/Pulse';
 import ConfirmModal from './ConfirmModal';
 import { CreatedUserModal } from './ShareModals';
 import UserOrdersModal from './UserOrdersModal';
+import styles from './UsersTab.styles';
 
-const ActionBtn = ({ icon, label, danger, onClick, disabled }) => (
-  <Pressable
-    onPress={onClick}
-    disabled={disabled}
-    accessibilityRole="button"
-    style={({ pressed }) => [
-      styles.actionBtn,
-      danger && styles.actionBtnDanger,
-      disabled && styles.disabled,
-      pressed && styles.pressed,
-    ]}
-  >
-    {icon}
-    <Text style={[styles.actionBtnText, danger && styles.actionBtnTextDanger]}>{label}</Text>
-  </Pressable>
+const EMPTY_FORM = { username: '', password: '', mobileNumber: '', email: '', role: 'user' };
+const PLAIN = { autoCapitalize: 'none', autoCorrect: false, autoComplete: 'off', importantForAutofill: 'no', textContentType: 'none' };
+
+const Field = ({ title, secure, style, ...props }) => {
+  const [show, setShow] = useState(false);
+  const Icon = show ? EyeOff : Eye;
+  return (
+    <View style={style}>
+      {!!title && <Text style={styles.label}>{title}</Text>}
+      <View style={styles.inputWrap}>
+        <TextInput {...PLAIN} {...props} secureTextEntry={secure && !show} placeholderTextColor="#9CA3AF" style={styles.input} />
+        {secure && (
+          <Pressable onPress={() => setShow(s => !s)} hitSlop={10} accessibilityLabel="Show or hide password">
+            <Icon size={17} color="#6B7280" />
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+};
+
+const Action = ({ Icon, text, danger, busy, onPress }) => {
+  const color = danger ? '#DC2626' : '#374151';
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={busy}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.action, danger && styles.actionDanger, (pressed || busy) && styles.pressed]}
+    >
+      {busy ? <ActivityIndicator size="small" color="#2563EB" /> : <Icon size={14} color={color} />}
+      <Text style={[styles.actionText, { color }]}>{text}</Text>
+    </Pressable>
+  );
+};
+
+const ErrorLine = ({ text }) => (
+  <View style={styles.errorBox} accessibilityRole="alert">
+    <AlertCircle size={15} color="#DC2626" />
+    <Text style={styles.errorText}>{text}</Text>
+  </View>
 );
 
 export default function UsersTab({ showToast, onStatsChange }) {
-  const insets = useSafeAreaInsets();
-  const { user: currentUser } = useAuth();
-  const [regularUsers, setRegularUsers] = useState([]);
-  const [admins, setAdmins] = useState([]);
+  const wide = useWindowDimensions().width >= 700;
+  const { user: me } = useAuth();
+  const [lists, setLists] = useState({ users: [], admins: [] });
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState('users');
-  const [actionId, setActionId] = useState(null);
-  const [toggleAdminId, setToggleAdminId] = useState(null);
-  const [confirm, setConfirm] = useState(null);
-  const [resetModal, setResetModal] = useState(null);
-  const [newPassword, setNewPassword] = useState('');
-  const [showPass, setShowPass] = useState(false);
-  const [resetting, setResetting] = useState(false);
-
-  const [ordersModalUser, setOrdersModalUser] = useState(null);
-  const [createdUserShare, setCreatedUserShare] = useState(null);
-
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [showCreatePass, setShowCreatePass] = useState(false);
-  const [createData, setCreateData] = useState({
-    username: '',
-    password: '',
-    mobileNumber: '',
-    email: '',
-    role: 'user',
-  });
-  const [createError, setCreateError] = useState('');
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState(null);
-  const [searching, setSearching] = useState(false);
-  const [searchTotal, setSearchTotal] = useState(0);
-  const [openMenuId, setOpenMenuId] = useState(null);
-  const [roleTarget, setRoleTarget] = useState(null);
-  const [resetError, setResetError] = useState('');
   const [loadError, setLoadError] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(25);
-
-  const isMobileValid = /^[0-9]{10}$/.test(createData.mobileNumber);
-  const isSearching = searchQuery.trim().length > 0;
+  const [view, setView] = useState('users');
+  const [busy, setBusy] = useState({});
+  const [menuId, setMenuId] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [reset, setReset] = useState(null); // { id, password, error, saving }
+  const [ordersUser, setOrdersUser] = useState(null);
+  const [created, setCreated] = useState(null);
+  const [form, setForm] = useState(null); // null while closed
+  const [formError, setFormError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState({ users: [], total: 0 });
+  const [searching, setSearching] = useState(false);
+  const [visible, setVisible] = useState(25);
+  const isSearch = !!query.trim();
 
   const fetchAll = useCallback(async () => {
     try {
-      const [usersRes, adminsRes] = await Promise.all([
-        API.get('/api/v1/users/admin/users', { params: { limit: 500 } }),
-        API.get('/api/v1/users/admin/admins', { params: { limit: 500 } }),
-      ]);
-      setRegularUsers(usersRes.data.data || []);
-      setAdmins(adminsRes.data.data || []);
+      const [u, a] = await Promise.all(
+        ['users', 'admins'].map(k => API.get(`/api/v1/users/admin/${k}`, { params: { limit: 500 } })),
+      );
+      setLists({ users: u.data.data || [], admins: a.data.data || [] });
       setLoadError(false);
     } catch {
       setLoadError(true);
@@ -114,112 +96,85 @@ export default function UsersTab({ showToast, onStatsChange }) {
     }
   }, [showToast]);
 
-  useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+  useEffect(() => { fetchAll(); }, [fetchAll]);
+  useEffect(() => { setVisible(25); }, [view, query]);
 
   useEffect(() => {
-    setVisibleCount(25);
-  }, [view, searchQuery]);
-
-  useEffect(() => {
-    const trimmed = searchQuery.trim();
+    const trimmed = query.trim();
     if (!trimmed) {
-      setSearchResults(null);
       setSearching(false);
-      return;
+      return undefined;
     }
     let stale = false;
     setSearching(true);
     const timer = setTimeout(async () => {
       try {
         const res = await API.get('/api/v1/admin/usersearch', {
-          params: {
-            query: trimmed,
-            role: view === 'users' ? 'user' : 'admin',
-            limit: 30,
-          },
+          params: { query: trimmed, role: view === 'users' ? 'user' : 'admin', limit: 30 },
         });
         if (stale) return;
-        setSearchResults(res.data.data.users || []);
-        setSearchTotal(res.data.data.pagination?.total ?? 0);
+        setFound({ users: res.data.data.users || [], total: res.data.data.pagination?.total ?? 0 });
       } catch {
         if (stale) return;
         showToast('Search failed', 'error');
-        setSearchResults([]);
-      } finally {
-        if (!stale) setSearching(false);
+        setFound({ users: [], total: 0 });
       }
+      setSearching(false);
     }, 400);
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [searchQuery, view, showToast]);
+  }, [query, view, showToast]);
 
-  const updateBoth = (userId, patch) => {
-    setRegularUsers(prev => prev.map(u => (u._id === userId ? { ...u, ...patch } : u)));
-    setAdmins(prev => prev.map(u => (u._id === userId ? { ...u, ...patch } : u)));
-    setSearchResults(prev =>
-      prev ? prev.map(u => (u._id === userId ? { ...u, ...patch } : u)) : prev,
-    );
+  const patchUser = (id, patch) => {
+    const apply = arr => arr.map(u => (u._id === id ? { ...u, ...patch } : u));
+    setLists(l => ({ users: apply(l.users), admins: apply(l.admins) }));
+    setFound(f => ({ ...f, users: apply(f.users) }));
   };
+  const without = id => arr => arr.filter(u => u._id !== id);
 
-  const handleToggleBlock = async userId => {
-    setActionId(userId);
+  const toggleBlock = async user => {
+    setBusy(b => ({ ...b, block: user._id }));
     try {
-      const res = await API.patch(`/api/v1/users/admin/users/${userId}/block`);
-      updateBoth(userId, { isBlocked: res.data.data.isBlocked });
+      const res = await API.patch(`/api/v1/users/admin/users/${user._id}/block`);
+      const { isBlocked } = res.data.data;
+      patchUser(user._id, { isBlocked });
       onStatsChange?.();
-      showToast(`User ${res.data.data.isBlocked ? 'blocked' : 'unblocked'}`, 'success');
+      showToast(`User ${isBlocked ? 'blocked' : 'unblocked'}`, 'success');
     } catch {
       showToast('Failed to update user', 'error');
     } finally {
-      setActionId(null);
+      setBusy(b => ({ ...b, block: null }));
     }
   };
 
-  const handleToggleAdmin = async userId => {
-    setToggleAdminId(userId);
+  const toggleAdmin = async user => {
+    setBusy(b => ({ ...b, role: user._id }));
     try {
-      const res = await API.patch(`/api/v1/users/admin/toggle/${userId}`);
-      const newRole = res.data.data.role;
-
-      const user = [...regularUsers, ...admins, ...(searchResults || [])].find(
-        u => u._id === userId,
-      );
-      setSearchResults(prev =>
-        prev ? prev.map(u => (u._id === userId ? { ...u, role: newRole } : u)) : prev,
-      );
-      if (user) {
-        const updated = { ...user, role: newRole };
-        setRegularUsers(prev => {
-          const rest = prev.filter(u => u._id !== userId);
-          return newRole === 'admin' ? rest : [updated, ...rest];
-        });
-        setAdmins(prev => {
-          const rest = prev.filter(u => u._id !== userId);
-          return newRole === 'admin' ? [updated, ...rest] : rest;
-        });
-      }
-
-      showToast(
-        `User ${newRole === 'admin' ? 'promoted to admin' : 'demoted to user'}`,
-        'success',
-      );
+      const res = await API.patch(`/api/v1/users/admin/toggle/${user._id}`);
+      const { role } = res.data.data;
+      const next = { ...user, role };
+      const drop = without(user._id);
+      setLists(l => ({
+        users: role === 'admin' ? drop(l.users) : [next, ...drop(l.users)],
+        admins: role === 'admin' ? [next, ...drop(l.admins)] : drop(l.admins),
+      }));
+      setFound(f => ({ ...f, users: f.users.map(u => (u._id === user._id ? next : u)) }));
+      showToast(`User ${role === 'admin' ? 'promoted to admin' : 'demoted to user'}`, 'success');
     } catch (err) {
       showToast(getErrorMessage(err, 'Failed to update role'), 'error');
     } finally {
-      setToggleAdminId(null);
+      setBusy(b => ({ ...b, role: null }));
     }
   };
 
-  const handleDelete = async userId => {
+  const deleteUser = async id => {
     try {
-      await API.delete(`/api/v1/users/admin/users/${userId}`);
-      setRegularUsers(prev => prev.filter(u => u._id !== userId));
-      setAdmins(prev => prev.filter(u => u._id !== userId));
-      setSearchResults(prev => (prev ? prev.filter(u => u._id !== userId) : prev));
+      await API.delete(`/api/v1/users/admin/users/${id}`);
+      const drop = without(id);
+      setLists(l => ({ users: drop(l.users), admins: drop(l.admins) }));
+      setFound(f => ({ ...f, users: drop(f.users) }));
       onStatsChange?.();
       showToast('User deleted', 'success');
     } catch {
@@ -229,616 +184,256 @@ export default function UsersTab({ showToast, onStatsChange }) {
     }
   };
 
-  const handleResetPassword = async () => {
-    if (resetting) return;
-    if (newPassword.length < 6) {
-      setResetError('Password must be at least 6 characters');
+  const resetPassword = async () => {
+    if (reset.saving) return;
+    if (reset.password.length < 6) {
+      setReset(r => ({ ...r, error: 'Password must be at least 6 characters' }));
       return;
     }
-    setResetting(true);
-    setResetError('');
+    setReset(r => ({ ...r, saving: true, error: '' }));
     try {
-      await API.patch(`/api/v1/users/admin/users/${resetModal}/reset-password`, {
-        newPassword,
-      });
+      await API.patch(`/api/v1/users/admin/users/${reset.id}/reset-password`, { newPassword: reset.password });
       showToast('Password reset successfully', 'success');
-      setResetModal(null);
-      setNewPassword('');
-      setShowPass(false);
+      setReset(null);
     } catch (err) {
-      setResetError(getErrorMessage(err, 'Failed to reset password'));
-    } finally {
-      setResetting(false);
+      setReset(r => ({ ...r, saving: false, error: getErrorMessage(err, 'Failed to reset password') }));
     }
   };
 
-  const handleCreateUser = async () => {
-    const cleanUsername = createData.username.trim().toLowerCase();
-    const cleanEmail = createData.email.trim().toLowerCase();
-    const plainPassword = createData.password;
-
-    if (!cleanUsername || !plainPassword || !createData.mobileNumber) {
-      setCreateError('Username, password and mobile number are required');
-      return;
-    }
-    if (!isMobileValid) {
-      setCreateError('Enter a valid 10-digit mobile number');
-      return;
-    }
-    if (plainPassword.length < 6) {
-      setCreateError('Password must be at least 6 characters');
-      return;
-    }
-    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setCreateError('Enter a valid email address');
-      return;
-    }
+  const createUser = async () => {
+    const username = form.username.trim().toLowerCase();
+    const email = form.email.trim().toLowerCase();
+    const { password, mobileNumber, role } = form;
+    const problem =
+      !username || !password || !mobileNumber ? 'Username, password and mobile number are required'
+      : !/^\d{10}$/.test(mobileNumber) ? 'Enter a valid 10-digit mobile number'
+      : password.length < 6 ? 'Password must be at least 6 characters'
+      : email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'Enter a valid email address'
+      : '';
+    setFormError(problem);
+    if (problem) return;
 
     Keyboard.dismiss();
     setCreating(true);
-    setCreateError('');
     try {
-      const payload = {
-        username: cleanUsername,
-        password: plainPassword,
-        mobileNumber: createData.mobileNumber,
-        role: createData.role,
-      };
-      if (cleanEmail) payload.email = cleanEmail;
-      const res = await API.post('/api/v1/users/admin/create-user', payload);
-      const newUser = res.data.data;
-      if (newUser.role === 'admin') setAdmins(prev => [newUser, ...prev]);
-      else setRegularUsers(prev => [newUser, ...prev]);
-      onStatsChange?.();
-      setSearchQuery('');
-      setShowCreateForm(false);
-      setCreateData({
-        username: '',
-        password: '',
-        mobileNumber: '',
-        email: '',
-        role: 'user',
+      const res = await API.post('/api/v1/users/admin/create-user', {
+        username, password, mobileNumber, role, ...(email && { email }),
       });
-      setView(newUser.role === 'admin' ? 'admins' : 'users');
-      setCreatedUserShare({ user: newUser, plainPassword });
+      const user = res.data.data;
+      const key = user.role === 'admin' ? 'admins' : 'users';
+      setLists(l => ({ ...l, [key]: [user, ...l[key]] }));
+      onStatsChange?.();
+      setQuery('');
+      setForm(null);
+      setView(key);
+      setCreated({ user, plainPassword: password });
     } catch (err) {
-      setCreateError(getErrorMessage(err, 'Failed to create user'));
+      setFormError(getErrorMessage(err, 'Failed to create user'));
     } finally {
       setCreating(false);
     }
   };
 
-  if (loading) {
-    return (
-      <View style={styles.sectionGap}>
-        {[1, 2, 3, 4].map(i => (
-          <Pulse key={i} style={{ height: 112, borderRadius: 22 }} />
-        ))}
-      </View>
-    );
-  }
+  const skeletons = [1, 2, 3, 4].map(i => <Pulse key={i} style={{ height: 66, borderRadius: 14 }} />);
+  if (loading) return <View style={styles.stack}>{skeletons}</View>;
 
-  if (loadError && regularUsers.length + admins.length === 0) {
+  if (loadError && !lists.users.length && !lists.admins.length) {
     return (
-      <View style={styles.errorAlert} accessibilityRole="alert">
+      <View style={styles.errorBox} accessibilityRole="alert">
         <AlertCircle size={18} color="#DC2626" />
-        <Text style={styles.errorAlertText}>Could not load users.</Text>
-        <Pressable
-          onPress={() => {
-            setLoading(true);
-            fetchAll();
-          }}
-          hitSlop={14}
-          accessibilityRole="button"
-        >
-          <Text style={styles.retryText}>Retry</Text>
+        <Text style={styles.errorText}>Could not load users.</Text>
+        <Pressable hitSlop={14} accessibilityRole="button" onPress={() => { setLoading(true); fetchAll(); }}>
+          <Text style={styles.retry}>Retry</Text>
         </Pressable>
       </View>
     );
   }
 
-  const closeReset = () => {
-    if (resetting) return;
-    setResetModal(null);
-    setNewPassword('');
-    setResetError('');
-    setShowPass(false);
-  };
-
-  const currentList = view === 'users' ? regularUsers : admins;
-  const displayList = isSearching ? searchResults || [] : currentList;
+  const shown = isSearch ? found.users : lists[view];
+  const field = key => ({ value: form[key], onChangeText: v => setForm(f => ({ ...f, [key]: v })) });
+  const half = wide ? styles.half : styles.full;
+  const closeReset = () => { if (!reset?.saving) setReset(null); };
+  // Close the row menu, then run the chosen action
+  const pick = fn => () => { setMenuId(null); fn(); };
 
   return (
-    <View style={styles.sectionGap}>
-      {/* Header row */}
-      <View style={styles.headerRow}>
+    <View style={styles.stack}>
+      <View style={styles.toolbar}>
         <View style={styles.segTrack} accessibilityRole="tablist">
-          {[
-            { key: 'users', Icon: Users, text: 'Users', count: regularUsers.length },
-            { key: 'admins', Icon: ShieldCheck, text: 'Admins', count: admins.length },
-          ].map(({ key, Icon, text, count }) => {
-            const active = view === key;
-            return (
-              <Pressable
-                key={key}
-                onPress={() => setView(key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                style={[styles.segBtn, active && styles.segBtnActive]}
-              >
-                <Icon size={16} color={active ? '#2563EB' : '#6B7280'} />
-                <Text style={[styles.segText, active && styles.segTextActive]}>
-                  {text} ({count})
-                </Text>
-              </Pressable>
-            );
-          })}
+          {['users', 'admins'].map(key => (
+            <Pressable
+              key={key}
+              onPress={() => setView(key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: view === key }}
+              style={[styles.seg, view === key && styles.segActive]}
+            >
+              <Text style={[styles.segText, view === key && styles.segTextActive]} numberOfLines={1}>
+                {key === 'users' ? 'Users' : 'Admins'} ({lists[key].length})
+              </Text>
+            </Pressable>
+          ))}
         </View>
-
         <Pressable
-          onPress={() => {
-            setShowCreateForm(s => !s);
-            setCreateError('');
-          }}
-          style={[styles.createToggleBtn, showCreateForm && styles.createToggleCancel]}
+          onPress={() => { setForm(form ? null : EMPTY_FORM); setFormError(''); }}
+          accessibilityRole="button"
+          style={[styles.addBtn, form && styles.addBtnCancel]}
         >
-          {showCreateForm ? (
-            <>
-              <X size={16} color="#374151" />
-              <Text style={styles.createToggleCancelText}>Cancel</Text>
-            </>
-          ) : (
-            <>
-              <UserPlus size={16} color="#fff" />
-              <Text style={styles.createToggleText}>Create user</Text>
-            </>
-          )}
+          {form ? <X size={15} color="#374151" /> : <UserPlus size={15} color="#FFFFFF" />}
+          <Text style={[styles.addText, form && styles.addTextCancel]}>{form ? 'Cancel' : 'Add'}</Text>
         </Pressable>
       </View>
 
-      {/* Search Bar */}
-      <View>
-        <View style={styles.searchWrap}>
-          {searching ? (
-            <ActivityIndicator size="small" color="#2563EB" />
-          ) : (
-            <Search size={16} color="#9CA3AF" />
-          )}
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search name, email or mobile"
-            placeholderTextColor="#9CA3AF"
-            style={styles.searchInput}
-          />
-          {!!searchQuery && (
-            <Pressable onPress={() => setSearchQuery('')} hitSlop={14} accessibilityLabel="Clear search">
-              <X size={16} color="#9CA3AF" />
-            </Pressable>
-          )}
-        </View>
-        {isSearching && !searching && (
-          <Text style={styles.searchCount}>
-            {searchTotal === 0
-              ? 'No matches found'
-              : `${searchTotal} match${searchTotal === 1 ? '' : 'es'} found`}
-          </Text>
+      <View style={styles.inputWrap}>
+        {searching ? <ActivityIndicator size="small" color="#2563EB" /> : <Search size={16} color="#9CA3AF" />}
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search name, email or mobile"
+          placeholderTextColor="#9CA3AF"
+          autoCapitalize="none"
+          style={styles.input}
+        />
+        {isSearch && (
+          <Pressable onPress={() => setQuery('')} hitSlop={14} accessibilityLabel="Clear search">
+            <X size={16} color="#9CA3AF" />
+          </Pressable>
         )}
       </View>
+      {isSearch && !searching && (
+        <Text style={styles.muted}>{found.total} match{found.total === 1 ? '' : 'es'} found</Text>
+      )}
 
-      {/* Create User Form */}
-      {showCreateForm && (
-        <View style={styles.createCard}>
-          <View>
-            <Text style={styles.createTitle}>Create new user</Text>
-            <Text style={styles.createSub}>No OTP required. The account is created directly.</Text>
-          </View>
-
-          {!!createError && (
-            <View style={styles.errorAlert}>
-              <AlertCircle size={13} color="#B91C1C" />
-              <Text style={styles.errorAlertText}>{createError}</Text>
-            </View>
-          )}
-
-          <Text style={styles.label}>Username *</Text>
-          <TextInput
-            placeholder="e.g. john_doe"
-            placeholderTextColor="#9CA3AF"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="off"
-            importantForAutofill="no"
-            textContentType="none"
-            value={createData.username}
-            onChangeText={username => setCreateData(prev => ({ ...prev, username }))}
-            style={styles.input}
-          />
-
-          <Text style={styles.label}>Mobile number *</Text>
-          <TextInput
-            keyboardType="phone-pad"
-            maxLength={10}
-            autoComplete="off"
-            importantForAutofill="no"
-            textContentType="none"
-            placeholder="10-digit number"
-            placeholderTextColor="#9CA3AF"
-            value={createData.mobileNumber}
-            onChangeText={t =>
-              setCreateData(prev => ({ ...prev, mobileNumber: t.replace(/\D/g, '') }))
-            }
-            style={[
-              styles.input,
-              createData.mobileNumber && !isMobileValid && styles.inputError,
-            ]}
-          />
-          {!!createData.mobileNumber && (
-            <Text
-              style={[
-                styles.hint,
-                { color: isMobileValid ? '#16A34A' : '#9CA3AF' },
-              ]}
-            >
-              {createData.mobileNumber.length}/10 {isMobileValid ? '✓' : ''}
-            </Text>
-          )}
-
-          <Text style={styles.label}>Password *</Text>
-          <View style={styles.passRow}>
-            <TextInput
-              secureTextEntry={!showCreatePass}
-              placeholder="Min. 6 characters"
-              placeholderTextColor="#9CA3AF"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="off"
-              importantForAutofill="no"
-              textContentType="none"
-              value={createData.password}
-              onChangeText={password => setCreateData(prev => ({ ...prev, password }))}
-              style={[styles.input, styles.passInput]}
+      {form && (
+        <View style={styles.formCard}>
+          <Text style={styles.formTitle}>New user (no OTP needed)</Text>
+          {!!formError && <ErrorLine text={formError} />}
+          <View style={styles.wrapRow}>
+            <Field style={half} title="Username *" placeholder="e.g. john_doe" {...field('username')} />
+            <Field
+              style={half}
+              title={`Mobile number * (${form.mobileNumber.length}/10)`}
+              placeholder="10-digit number"
+              keyboardType="phone-pad"
+              maxLength={10}
+              value={form.mobileNumber}
+              onChangeText={v => setForm(f => ({ ...f, mobileNumber: v.replace(/\D/g, '') }))}
             />
-            <Pressable
-              onPress={() => setShowCreatePass(s => !s)}
-              accessibilityLabel="Show or hide password"
-              style={styles.eyeBtn}
-              hitSlop={8}
-            >
-              {showCreatePass ? (
-                <EyeOff size={18} color="#6B7280" />
-              ) : (
-                <Eye size={18} color="#6B7280" />
-              )}
-            </Pressable>
+            <Field style={half} title="Password *" placeholder="Min. 6 characters" secure {...field('password')} />
+            <Field style={half} title="Email (optional)" placeholder="user@email.com" keyboardType="email-address" {...field('email')} />
           </View>
-          {!!createData.password && (
-            <Text
-              style={[
-                styles.hint,
-                { color: createData.password.length >= 6 ? '#16A34A' : '#9CA3AF' },
-              ]}
-            >
-              {createData.password.length >= 6
-                ? 'Strong enough ✓'
-                : `${createData.password.length}/6 minimum`}
-            </Text>
-          )}
-
-          <Text style={styles.label}>Email (optional)</Text>
-          <TextInput
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="off"
-            importantForAutofill="no"
-            textContentType="none"
-            placeholder="user@email.com"
-            placeholderTextColor="#9CA3AF"
-            value={createData.email}
-            onChangeText={email => setCreateData(prev => ({ ...prev, email }))}
-            style={styles.input}
-          />
-
-          <Text style={styles.label}>Role</Text>
-          <View style={styles.roleRow}>
-            {['user', 'admin'].map(r => {
-              const active = createData.role === r;
-              return (
-                <Pressable
-                  key={r}
-                  onPress={() => setCreateData(prev => ({ ...prev, role: r }))}
-                  style={[
-                    styles.roleBtn,
-                    active && styles.roleBtnActive,
-                  ]}
-                >
-                  {r === 'admin' ? (
-                    <ShieldCheck size={16} color={active ? '#2563EB' : '#6B7280'} />
-                  ) : (
-                    <Users size={16} color={active ? '#2563EB' : '#6B7280'} />
-                  )}
-                  <Text
-                    style={[
-                      styles.roleText,
-                      active && { color: '#2563EB' },
-                    ]}
-                  >
-                    {r}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View style={styles.wrapRow}>
+            {['user', 'admin'].map(role => (
+              <Pressable
+                key={role}
+                onPress={() => setForm(f => ({ ...f, role }))}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: form.role === role }}
+                style={[styles.roleBtn, form.role === role && styles.roleActive]}
+              >
+                <Text style={[styles.actionText, form.role === role && styles.segTextActive]}>
+                  {role === 'admin' ? 'Admin' : 'User'}
+                </Text>
+              </Pressable>
+            ))}
           </View>
-
-          <Pressable
-            onPress={handleCreateUser}
-            disabled={creating}
-            style={[styles.submitBtn, creating && styles.disabled]}
-          >
-            {creating ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <UserPlus size={14} color="#fff" />
-            )}
-            <Text style={styles.submitText}>
-              {creating ? 'Creating...' : 'Create user'}
-            </Text>
+          <Pressable onPress={createUser} disabled={creating} style={[styles.primaryBtn, creating && styles.pressed]}>
+            {creating ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.addText}>Create user</Text>}
           </Pressable>
         </View>
       )}
 
-      {/* User List */}
-      {isSearching && searching ? (
-        <View style={styles.sectionGap}>
-          {[1, 2].map(i => (
-            <Pulse key={i} style={{ height: 112, borderRadius: 22 }} />
-          ))}
-        </View>
-      ) : displayList.length === 0 ? (
-        <View style={styles.emptyCard}>
-          {isSearching ? (
-            <SearchX size={28} color="#9CA3AF" />
-          ) : view === 'admins' ? (
-            <ShieldCheck size={28} color="#9CA3AF" />
-          ) : (
-            <Users size={28} color="#9CA3AF" />
-          )}
-          <Text style={styles.emptyText}>
-            {isSearching
-              ? 'No matches for your search'
-              : view === 'admins'
-                ? 'No admins yet'
-                : 'No users yet'}
-          </Text>
+      {isSearch && searching ? (
+        <View style={styles.stack}>{skeletons.slice(0, 2)}</View>
+      ) : !shown.length ? (
+        <View style={styles.empty}>
+          <Users size={26} color="#9CA3AF" />
+          <Text style={styles.muted}>{isSearch ? 'No matches for your search' : `No ${view} yet`}</Text>
         </View>
       ) : (
-        <View style={styles.sectionGap}>
-          {displayList.slice(0, visibleCount).map(user => {
-            const menuOpen = openMenuId === user._id;
+        <View style={[styles.stack, wide && styles.grid]}>
+          {shown.slice(0, visible).map(user => {
+            const open = menuId === user._id;
+            const isAdmin = user.role === 'admin';
             return (
-              <View key={user._id} style={styles.userCard}>
-                <View style={styles.userTop}>
-                  <View style={styles.userLeft}>
-                    {user.avatar ? (
-                      <Image source={{ uri: user.avatar }} style={styles.avatar} />
-                    ) : (
-                      <View style={[styles.avatar, styles.avatarFallback]}>
-                        <Users size={18} color="#2563EB" />
-                      </View>
-                    )}
-                    <View style={styles.flex1}>
-                      <Text style={styles.username} numberOfLines={1}>
-                        {user.username}
-                      </Text>
-                      <Text style={styles.userSub} numberOfLines={1}>
-                        {user.mobileNumber}
-                      </Text>
-                      <Text style={styles.userSub} numberOfLines={1}>
-                        {user.email || 'No email'}
-                      </Text>
+              <View key={user._id} style={[styles.card, wide && styles.half]}>
+                <Pressable
+                  onPress={() => setMenuId(open ? null : user._id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Actions for ${user.username}`}
+                  accessibilityState={{ expanded: open }}
+                  style={({ pressed }) => [styles.cardTop, pressed && styles.pressed]}
+                >
+                  {user.avatar ? (
+                    <Image source={{ uri: user.avatar }} style={styles.avatar} />
+                  ) : (
+                    <View style={styles.avatar}><Users size={17} color="#2563EB" /></View>
+                  )}
+                  <View style={styles.flex1}>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.name} numberOfLines={1}>{user.username}</Text>
+                      {isAdmin && <ShieldCheck size={13} color="#2563EB" />}
+                      {user.isBlocked && <Text style={styles.blocked}>Blocked</Text>}
                     </View>
+                    <Text style={styles.sub} numberOfLines={1}>{user.mobileNumber} · {user.email || 'No email'}</Text>
+                    <Text style={styles.joined}>Joined {new Date(user.createdAt).toLocaleDateString('en-IN')}</Text>
                   </View>
+                  <ChevronDown size={16} color="#9CA3AF" style={open && { transform: [{ rotate: '180deg' }] }} />
+                </Pressable>
 
-                  <Pressable
-                    onPress={() => setOpenMenuId(menuOpen ? null : user._id)}
-                    style={styles.menuBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Actions for ${user.username}`}
-                    accessibilityState={{ expanded: menuOpen }}
-                  >
-                    <ChevronDown
-                      size={16}
-                      color="#6B7280"
-                      style={menuOpen ? { transform: [{ rotate: '180deg' }] } : undefined}
-                    />
-                  </Pressable>
-                </View>
-
-                <View style={styles.badgesRow}>
-                  <View
-                    style={[
-                      styles.badge,
-                      {
-                        backgroundColor:
-                          user.role === 'admin' ? '#EFF6FF' : '#F1F5F9',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.badgeText,
-                        { color: user.role === 'admin' ? '#2563EB' : '#374151' },
-                      ]}
-                    >
-                      {user.role === 'admin' ? 'Admin' : 'User'}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.badge,
-                      { backgroundColor: user.isBlocked ? '#FEE2E2' : '#DCFCE7' },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.badgeText,
-                        { color: user.isBlocked ? '#DC2626' : '#15803D' },
-                      ]}
-                    >
-                      {user.isBlocked ? 'Blocked' : 'Active'}
-                    </Text>
-                  </View>
-                  <Text style={styles.joinedText}>
-                    Joined {new Date(user.createdAt).toLocaleDateString('en-IN')}
-                  </Text>
-                </View>
-
-                {menuOpen && (
-                  <View style={styles.actionsWrap}>
-                    <ActionBtn
-                      icon={<Receipt size={16} color="#374151" />}
-                      label="View orders"
-                      onClick={() => {
-                        setOrdersModalUser(user);
-                        setOpenMenuId(null);
-                      }}
-                    />
-                    <ActionBtn
-                      icon={
-                        actionId === user._id ? (
-                          <ActivityIndicator size="small" color="#2563EB" />
-                        ) : (
-                          <Ban size={16} color="#374151" />
-                        )
-                      }
-                      label={user.isBlocked ? 'Unblock' : 'Block'}
-                      disabled={actionId === user._id}
-                      onClick={() => {
-                        handleToggleBlock(user._id);
-                        setOpenMenuId(null);
-                      }}
-                    />
-                    {user._id !== currentUser?._id && (
-                      <ActionBtn
-                        icon={
-                          toggleAdminId === user._id ? (
-                            <ActivityIndicator size="small" color="#2563EB" />
-                          ) : user.role === 'admin' ? (
-                            <ShieldOff size={16} color="#374151" />
-                          ) : (
-                            <ShieldCheck size={16} color="#374151" />
-                          )
-                        }
-                        label={user.role === 'admin' ? 'Revoke admin' : 'Make admin'}
-                        disabled={toggleAdminId === user._id}
-                        onClick={() => {
-                          setRoleTarget(user);
-                          setOpenMenuId(null);
-                        }}
+                {(open || busy.block === user._id || busy.role === user._id) && (
+                  <View style={styles.actions}>
+                    <Action Icon={Receipt} text="Orders" onPress={pick(() => setOrdersUser(user))} />
+                    <Action Icon={Ban} text={user.isBlocked ? 'Unblock' : 'Block'} busy={busy.block === user._id} onPress={pick(() => toggleBlock(user))} />
+                    {user._id !== me?._id && (
+                      <Action
+                        Icon={isAdmin ? ShieldOff : ShieldCheck}
+                        text={isAdmin ? 'Revoke admin' : 'Make admin'}
+                        busy={busy.role === user._id}
+                        onPress={pick(() => setConfirm({
+                          message: isAdmin ? `Remove admin access from ${user.username}?` : `Give ${user.username} full admin access?`,
+                          label: isAdmin ? 'Revoke' : 'Make admin',
+                          run: () => { setConfirm(null); toggleAdmin(user); },
+                        }))}
                       />
                     )}
-                    <ActionBtn
-                      icon={<RefreshCw size={16} color="#374151" />}
-                      label="Reset password"
-                      onClick={() => {
-                        setResetModal(user._id);
-                        setOpenMenuId(null);
-                      }}
-                    />
-                    <ActionBtn
-                      icon={<Trash2 size={16} color="#DC2626" />}
-                      label="Delete user"
+                    <Action Icon={RefreshCw} text="Password" onPress={pick(() => setReset({ id: user._id, password: '', error: '' }))} />
+                    <Action
+                      Icon={Trash2}
+                      text="Delete"
                       danger
-                      onClick={() => {
-                        setConfirm(user._id);
-                        setOpenMenuId(null);
-                      }}
+                      onPress={pick(() => setConfirm({ message: 'Delete this user permanently?', label: 'Delete', run: () => deleteUser(user._id) }))}
                     />
                   </View>
                 )}
               </View>
             );
           })}
-          {displayList.length > visibleCount && (
-            <Pressable
-              onPress={() => setVisibleCount(c => c + 25)}
-              style={({ pressed }) => [styles.loadMoreBtn, pressed && styles.pressed]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.loadMoreText}>
-                Show more ({displayList.length - visibleCount} remaining)
-              </Text>
+          {shown.length > visible && (
+            <Pressable onPress={() => setVisible(v => v + 25)} style={styles.moreBtn} accessibilityRole="button">
+              <Text style={styles.retryBlue}>Show more ({shown.length - visible} remaining)</Text>
             </Pressable>
           )}
         </View>
       )}
 
-      {/* Reset Password Modal */}
-      <Modal
-        visible={!!resetModal}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={closeReset}
-      >
-        <KeyboardAvoidingView
-          behavior="padding"
-          style={[styles.modalBackdrop, { paddingBottom: Math.max(insets.bottom, 16) }]}
-        >
+      <Modal visible={!!reset} transparent animationType="fade" statusBarTranslucent onRequestClose={closeReset}>
+        <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Reset password</Text>
-            <View style={styles.passRow}>
-              <TextInput
-                secureTextEntry={!showPass}
-                placeholder="New password"
-                placeholderTextColor="#9CA3AF"
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="off"
-                importantForAutofill="no"
-                textContentType="none"
-                value={newPassword}
-                onChangeText={setNewPassword}
-                style={[styles.input, styles.passInput]}
-              />
-              <Pressable
-                onPress={() => setShowPass(s => !s)}
-              accessibilityLabel="Show or hide password"
-                style={styles.eyeBtn}
-                hitSlop={8}
-              >
-                {showPass ? (
-                  <EyeOff size={15} color="#9CA3AF" />
-                ) : (
-                  <Eye size={15} color="#9CA3AF" />
-                )}
+            <Text style={styles.formTitle}>Reset password</Text>
+            <Field
+              secure
+              placeholder="New password"
+              value={reset?.password ?? ''}
+              onChangeText={password => setReset(r => ({ ...r, password }))}
+            />
+            {!!reset?.error && <ErrorLine text={reset.error} />}
+            <View style={styles.wrapRow}>
+              <Pressable onPress={closeReset} disabled={reset?.saving} style={styles.roleBtn}>
+                <Text style={styles.actionText}>Cancel</Text>
               </Pressable>
-            </View>
-            {!!resetError && (
-              <View style={styles.errorAlert} accessibilityRole="alert">
-                <AlertCircle size={16} color="#DC2626" />
-                <Text style={styles.errorAlertText}>{resetError}</Text>
-              </View>
-            )}
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={closeReset}
-                disabled={resetting}
-                style={[styles.modalCancelBtn, resetting && styles.disabled]}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleResetPassword}
-                disabled={resetting}
-                style={[styles.modalSaveBtn, resetting && styles.disabled]}
-              >
-                {resetting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.modalSaveText}>Reset</Text>
-                )}
+              <Pressable onPress={resetPassword} disabled={reset?.saving} style={[styles.primaryBtn, styles.flex1]}>
+                {reset?.saving ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.addText}>Reset</Text>}
               </Pressable>
             </View>
           </View>
@@ -846,131 +441,15 @@ export default function UsersTab({ showToast, onStatsChange }) {
       </Modal>
 
       {confirm && (
-        <ConfirmModal
-          message="Delete this user permanently?"
-          confirmLabel="Delete"
-          onConfirm={() => handleDelete(confirm)}
-          onCancel={() => setConfirm(null)}
-        />
+        <ConfirmModal message={confirm.message} confirmLabel={confirm.label} onConfirm={confirm.run} onCancel={() => setConfirm(null)} />
       )}
-
-      {roleTarget && (
-        <ConfirmModal
-          message={
-            roleTarget.role === 'admin'
-              ? `Remove admin access from ${roleTarget.username}?`
-              : `Give ${roleTarget.username} full admin access?`
-          }
-          confirmLabel={roleTarget.role === 'admin' ? 'Revoke' : 'Make admin'}
-          onConfirm={() => {
-            handleToggleAdmin(roleTarget._id);
-            setRoleTarget(null);
-          }}
-          onCancel={() => setRoleTarget(null)}
-        />
-      )}
-
-      {ordersModalUser && (
-        <UserOrdersModal
-          user={ordersModalUser}
-          onClose={() => setOrdersModalUser(null)}
-        />
-      )}
-
+      {ordersUser && <UserOrdersModal user={ordersUser} onClose={() => setOrdersUser(null)} />}
       <CreatedUserModal
-        visible={!!createdUserShare}
-        user={createdUserShare?.user}
-        plainPassword={createdUserShare?.plainPassword}
-        onClose={() => {
-          setCreatedUserShare(null);
-          showToast('User created successfully', 'success');
-        }}
+        visible={!!created}
+        user={created?.user}
+        plainPassword={created?.plainPassword}
+        onClose={() => { setCreated(null); showToast('User created successfully', 'success'); }}
       />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  pressed: { opacity: 0.8 },
-  segTextActive: { color: '#2563EB', fontWeight: '700' },
-  roleBtnActive: { borderColor: '#2563EB', backgroundColor: '#EFF6FF' },
-  actionBtnDanger: { backgroundColor: '#FEF2F2' },
-  actionBtnTextDanger: { color: '#DC2626' },
-  retryText: { fontSize: 13, fontWeight: '700', color: '#DC2626' },
-  flex1: { flex: 1 },
-  sectionGap: { gap: 12 },
-  loadMoreBtn: { alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: 999, backgroundColor: '#EFF6FF' },
-  loadMoreText: { fontSize: 13, fontWeight: '700', color: '#2563EB' },
-  disabled: { opacity: 0.5 },
-
-  headerRow: { gap: 12 },
-  segTrack: { flexDirection: 'row', padding: 4, borderRadius: 999, backgroundColor: '#EEF2F7' },
-  segBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, borderRadius: 999 },
-  segBtnActive: { backgroundColor: '#FFFFFF', shadowColor: '#0F172A', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
-  segText: { fontSize: 12, fontWeight: '600', color: '#6B7280' },
-
-  createToggleBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 48, borderRadius: 999, backgroundColor: '#2563EB' },
-  createToggleCancel: { backgroundColor: '#F1F5F9' },
-  createToggleText: { fontSize: 13, fontWeight: '700', color: '#fff' },
-  createToggleCancelText: { fontSize: 13, fontWeight: '700', color: '#374151' },
-
-  searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, minHeight: 48, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EEF2F7' },
-  searchInput: { flex: 1, fontSize: 14, color: '#1F2937', paddingVertical: 0 },
-  searchCount: { fontSize: 12, color: '#9CA3AF', marginTop: 6, marginLeft: 4 },
-
-  createCard: { padding: 16, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EEF2F7', gap: 8 },
-  createTitle: { fontSize: 17, fontWeight: '800', letterSpacing: -0.3, color: '#111827' },
-  createSub: { fontSize: 12, color: '#6B7280' },
-  errorAlert: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: '#FEF2F2' },
-  errorAlertText: { flex: 1, fontSize: 13, fontWeight: '600', color: '#DC2626' },
-
-  label: { fontSize: 12, fontWeight: '600', color: '#374151', marginTop: 4 },
-  input: { minHeight: 48, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: '#1F2937' },
-  inputError: { borderColor: '#FCA5A5' },
-  hint: { fontSize: 12, marginLeft: 2 },
-  passRow: { position: 'relative', justifyContent: 'center' },
-  passInput: { paddingRight: 44 },
-  eyeBtn: { position: 'absolute', right: 14 },
-
-  roleRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
-  roleBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, borderRadius: 999, borderWidth: 1, borderColor: '#D1D5DB', backgroundColor: '#FFFFFF' },
-  roleText: { fontSize: 12, fontWeight: '700', color: '#6B7280', textTransform: 'capitalize' },
-
-  submitBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 52, borderRadius: 999, backgroundColor: '#2563EB', marginTop: 6 },
-  submitText: { fontSize: 14, fontWeight: '700', color: '#fff' },
-
-  userCard: { padding: 14, borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#EEF2F7', gap: 12 },
-  userTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
-  userLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 52, height: 52, borderRadius: 999, backgroundColor: '#EFF6FF' },
-  avatarFallback: { alignItems: 'center', justifyContent: 'center' },
-  username: { fontSize: 14, fontWeight: '800', color: '#111827', textTransform: 'capitalize' },
-  userSub: { fontSize: 12, color: '#6B7280' },
-  menuBtn: { width: 40, height: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5F9' },
-  badgesRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  badgeText: { fontSize: 11, fontWeight: '700' },
-  joinedText: { fontSize: 11, color: '#9CA3AF' },
-
-  actionsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF2F7' },
-  actionBtn: { flexGrow: 1, flexBasis: '45%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8, borderRadius: 999, backgroundColor: '#F1F5F9' },
-  actionBtnText: { fontSize: 13, fontWeight: '600', color: '#374151' },
-
-  emptyCard: { alignItems: 'center', paddingVertical: 48, gap: 8 },
-  emptyText: { fontSize: 13, color: '#6B7280' },
-
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(17,24,39,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCard: { width: '100%', maxWidth: 360, padding: 20, borderRadius: 28, backgroundColor: '#FFFFFF', gap: 14 },
-  modalTitle: { fontSize: 15, fontWeight: '800', color: '#111827' },
-  modalActions: { flexDirection: 'row', gap: 10 },
-  modalCancelBtn: { flex: 1, minHeight: 48, borderRadius: 999, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
-  modalCancelText: { fontSize: 13, fontWeight: '700', color: '#374151' },
-  modalSaveBtn: { flex: 1, minHeight: 48, borderRadius: 999, backgroundColor: '#2563EB', alignItems: 'center', justifyContent: 'center' },
-  modalSaveText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
-});

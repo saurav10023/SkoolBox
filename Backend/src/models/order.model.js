@@ -36,6 +36,14 @@ const orderSchema = new Schema(
       }
     ],
 
+    subtotalAmount: {
+      type: Number,
+      default: 0
+    },
+    discountAmount: {
+      type: Number,
+      default: 0
+    },
     totalAmount: {
       type: Number,
       required: true
@@ -62,6 +70,14 @@ const orderSchema = new Schema(
       default: null
     },
     razorpayPaymentId: {
+      type: String,
+      default: null
+    },
+    razorpayPaymentLinkId: {
+      type: String,
+      default: null
+    },
+    razorpayPaymentLinkUrl: {
       type: String,
       default: null
     },

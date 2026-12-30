@@ -4,7 +4,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { ChevronRight, ShoppingBag } from 'lucide-react-native';
 import Pulse from '@/components/Pulse';
-import { getMinPrice, isProductOutOfStock, isSetProduct } from '@/utils/product';
+import { getMinPrice, getVariantTerm, isProductOutOfStock, isSetProduct } from '@/utils/product';
 
 function ProductCard({ product, width, showSetBadge = false, FallbackIcon = ShoppingBag }) {
   const navigation = useNavigation();
@@ -13,6 +13,7 @@ function ProductCard({ product, width, showSetBadge = false, FallbackIcon = Shop
   const outOfStock = isProductOutOfStock(product);
   const isSet = showSetBadge && isSetProduct(product);
   const sizeCount = product.sizes?.length ?? 0;
+  const variantTerm = getVariantTerm(product.category);
   const image = product.images?.[0];
   const totalStock = (product.sizes ?? []).reduce((sum, v) => sum + Number(v.stock || 0), 0);
   const lowStock = !outOfStock && totalStock > 0 && totalStock <= 5;
@@ -63,7 +64,7 @@ function ProductCard({ product, width, showSetBadge = false, FallbackIcon = Shop
           {product.name}
         </Text>
         <Text style={styles.meta}>
-          {sizeCount > 0 ? `${sizeCount} size${sizeCount > 1 ? 's' : ''}` : ' '}
+          {sizeCount > 0 ? `${sizeCount} ${sizeCount > 1 ? variantTerm.lowerPlural : variantTerm.lower}` : ' '}
         </Text>
         <View style={styles.priceRow}>
           <Text style={[styles.price, outOfStock && styles.priceOut]} numberOfLines={1}>

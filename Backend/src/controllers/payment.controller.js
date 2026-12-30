@@ -315,4 +315,146 @@ const handlePaymentFailure = asyncHandler(async (req, res) => {
   );
 });
 
-export { createOrderPayment, verifyPayment, handlePaymentFailure };
+/* ---------------- ADMIN: CREATE RAZORPAY PAYMENT LINK ---------------- */
+const createAdminPaymentLink = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(400, "Valid orderId is required");
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, "Order not found");
+  }
+  if (order.orderStatus === "cancelled") {
+    throw new ApiError(400, "Cannot create payment link for a cancelled order");
+  }
+  if (order.paymentMethod !== "online") {
+    throw new ApiError(400, "Payment link can only be generated for online payment orders");
+  }
+  if (order.paymentStatus === "paid") {
+    throw new ApiError(400, "Order is already paid");
+  }
+
+  const amountPaise = Math.round(Number(order.totalAmount || 0) * 100);
+  if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+    throw new ApiError(400, "Order total must be at least ₹1 to generate a payment link");
+  }
+
+  // Reuse an active link if it already exists for the same amount
+  if (order.razorpayPaymentLinkId && order.razorpayPaymentLinkUrl) {
+    try {
+      const existing = await razorpay.paymentLink.fetch(order.razorpayPaymentLinkId);
+      if (
+        existing &&
+        (existing.status === "created" || existing.status === "partially_paid") &&
+        Number(existing.amount) === amountPaise
+      ) {
+        return res.status(200).json(
+          new ApiResponse(
+            200,
+            {
+              paymentLinkId: existing.id,
+              paymentLinkUrl: existing.short_url,
+              status: existing.status,
+            },
+            "Payment link ready"
+          )
+        );
+      }
+    } catch {
+      // Fall through to create a fresh link if fetch fails
+    }
+  }
+
+  const digits = String(order.phoneNumber || "").replace(/\D/g, "").slice(-10);
+  const contact = digits.length === 10 ? `+91${digits}` : undefined;
+  const orderLabel = getOrderLabel(order);
+
+  const link = await razorpay.paymentLink.create({
+    amount: amountPaise,
+    currency: "INR",
+    accept_partial: false,
+    reference_id: `SB_${orderLabel}_${Date.now().toString(36)}`.slice(0, 40),
+    description: `Skool Box Order #${orderLabel}`,
+    customer: {
+      name: String(order.customerName || "Customer").slice(0, 120),
+      ...(contact ? { contact } : {}),
+      ...(order.email ? { email: String(order.email).trim() } : {}),
+    },
+    notify: {
+      sms: false,
+      email: false,
+    },
+    reminder_enable: false,
+    notes: {
+      orderId: String(order._id),
+      orderNumber: String(order.orderNumber || ""),
+    },
+  });
+
+  order.razorpayPaymentLinkId = link.id;
+  order.razorpayPaymentLinkUrl = link.short_url;
+  await order.save();
+
+  return res.status(201).json(
+    new ApiResponse(
+      201,
+      {
+        paymentLinkId: link.id,
+        paymentLinkUrl: link.short_url,
+        status: link.status,
+      },
+      "Payment link generated"
+    )
+  );
+});
+
+/* ---------------- ADMIN: SYNC RAZORPAY PAYMENT LINK STATUS ---------------- */
+const syncAdminPaymentLink = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(400, "Valid orderId is required");
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, "Order not found");
+  }
+  if (!order.razorpayPaymentLinkId) {
+    throw new ApiError(400, "No Razorpay payment link found for this order");
+  }
+
+  const link = await razorpay.paymentLink.fetch(order.razorpayPaymentLinkId);
+  if (link?.status === "paid" && order.paymentStatus !== "paid") {
+    const paymentId = link.payments?.[0]?.payment_id || null;
+    order.paymentStatus = "paid";
+    if (paymentId) {
+      order.razorpayPaymentId = paymentId;
+      order.transactionId = paymentId;
+    }
+    await order.save();
+  }
+
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      {
+        paid: order.paymentStatus === "paid",
+        paymentStatus: order.paymentStatus,
+        linkStatus: link?.status || "unknown",
+        paymentLinkUrl: order.razorpayPaymentLinkUrl,
+        order,
+      },
+      order.paymentStatus === "paid" ? "Payment confirmed as paid" : `Link status: ${link?.status || "pending"}`
+    )
+  );
+});
+
+export {
+  createOrderPayment,
+  verifyPayment,
+  handlePaymentFailure,
+  createAdminPaymentLink,
+  syncAdminPaymentLink,
+};

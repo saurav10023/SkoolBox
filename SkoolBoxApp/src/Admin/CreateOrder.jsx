@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
+  Boxes,
   CheckCircle2,
   ChevronDown,
   FilePlus2,
@@ -54,8 +55,10 @@ const EMPTY_CUSTOMER = {
 export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }) {
   const insets = useSafeAreaInsets();
   const [products, setProducts] = useState([]);
+  const [bundles, setBundles] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [bundlePickerOpen, setBundlePickerOpen] = useState(false);
 
   const [selectedUser, setSelectedUser] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -77,6 +80,8 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
   const [quantity, setQuantity] = useState('1');
 
   const [orderItems, setOrderItems] = useState([]);
+  const [discountInput, setDiscountInput] = useState('');
+  const [discountMode, setDiscountMode] = useState('flat'); // 'flat' | 'percent'
   const [orderStatus, setOrderStatus] = useState('placed');
   const [paymentMethod, setPaymentMethod] = useState('cod');
   const [paymentStatus, setPaymentStatus] = useState('pending');
@@ -87,8 +92,12 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
 
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await API.get('/api/v1/products', { params: { limit: 500 } });
-      setProducts(res.data.data || []);
+      const [prodRes, bundleRes] = await Promise.all([
+        API.get('/api/v1/products', { params: { limit: 500 } }),
+        API.get('/api/v1/bundles').catch(() => ({ data: { data: [] } })),
+      ]);
+      setProducts(prodRes.data.data || []);
+      setBundles(bundleRes.data?.data || []);
     } catch {
       showToast('Failed to fetch products', 'error');
     } finally {
@@ -344,7 +353,88 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
   };
 
   const removeItem = index => setOrderItems(prev => prev.filter((_, i) => i !== index));
-  const totalAmount = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+
+  const addBundleToOrder = bundle => {
+    const bundleItems = bundle?.items || [];
+    if (bundleItems.length === 0) {
+      showToast('This bundle has no items', 'error');
+      return;
+    }
+
+    const additions = [];
+    const skipped = [];
+
+    for (const bi of bundleItems) {
+      const prodId = bi.product?._id || bi.product;
+      const prod = products.find(p => p._id === prodId) || bi.product;
+      const sizeObj = prod?.sizes?.find(s => s.size === bi.size);
+      const qty = Math.max(1, Number(bi.quantity || 1));
+      if (!prod || !sizeObj || Number(sizeObj.stock || 0) <= 0) {
+        skipped.push(`${prod?.name || 'Product'} (${bi.size})`);
+        continue;
+      }
+      const existingQty =
+        orderItems.find(i => i.productId === prod._id && i.size === bi.size)?.quantity || 0;
+      const available = Number(sizeObj.stock || 0) - existingQty;
+      if (available < qty) {
+        skipped.push(`${prod.name} (${bi.size}) — low stock`);
+        continue;
+      }
+      additions.push({
+        productId: prod._id,
+        name: prod.name,
+        size: bi.size,
+        quantity: qty,
+        price: Number(sizeObj.price || 0),
+        maxStock: Number(sizeObj.stock || 0),
+      });
+    }
+
+    if (additions.length === 0) {
+      showToast(`Could not add bundle: ${skipped.join(', ')}`, 'error');
+      return;
+    }
+
+    setOrderItems(prev => {
+      const next = [...prev];
+      for (const add of additions) {
+        const idx = next.findIndex(
+          i => i.productId === add.productId && i.size === add.size,
+        );
+        if (idx >= 0) {
+          next[idx] = {
+            ...next[idx],
+            quantity: Math.min(add.maxStock, next[idx].quantity + add.quantity),
+          };
+        } else {
+          next.push(add);
+        }
+      }
+      return next;
+    });
+
+    setBundlePickerOpen(false);
+    if (skipped.length > 0) {
+      showToast(`Added bundle (${skipped.length} item skipped: low/no stock)`, 'error');
+    } else {
+      showToast(`Added "${bundle.name}"`, 'success');
+    }
+  };
+
+  const subtotalAmount = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const parsedDiscount = Number(discountInput);
+  const safeInputDiscount =
+    Number.isFinite(parsedDiscount) && parsedDiscount > 0 ? parsedDiscount : 0;
+  const discountAmount =
+    discountMode === 'percent'
+      ? Math.round(
+          ((subtotalAmount * Math.min(100, safeInputDiscount)) / 100) * 100,
+        ) / 100
+      : Math.min(subtotalAmount, Math.round(safeInputDiscount * 100) / 100);
+  const totalAmount = Math.max(
+    0,
+    Math.round((subtotalAmount - discountAmount) * 100) / 100,
+  );
 
   const matchingProducts = products.filter(p =>
     `${p.name} ${p.category}`.toLowerCase().includes(productQuery.trim().toLowerCase()),
@@ -363,6 +453,8 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
     setDropdownOpen(false);
     setCustomer(EMPTY_CUSTOMER);
     setOrderItems([]);
+    setDiscountInput('');
+    setDiscountMode('flat');
     setOrderStatus('placed');
     setPaymentMethod('cod');
     setPaymentStatus('pending');
@@ -417,12 +509,32 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
           quantity: i.quantity,
           price: i.price,
         })),
-        totalAmount,
+        discountAmount,
         orderStatus,
         paymentMethod,
         paymentStatus,
       });
       const serverOrder = res.data?.data || {};
+      let paymentLinkUrl = serverOrder.razorpayPaymentLinkUrl || null;
+      let paymentLinkId = serverOrder.razorpayPaymentLinkId || null;
+
+      if (
+        paymentMethod === 'online' &&
+        paymentStatus === 'pending' &&
+        totalAmount >= 1 &&
+        serverOrder._id
+      ) {
+        try {
+          const linkRes = await API.post(
+            `/api/v1/payment/admin/payment-link/${serverOrder._id}`,
+          );
+          paymentLinkUrl = linkRes.data?.data?.paymentLinkUrl || null;
+          paymentLinkId = linkRes.data?.data?.paymentLinkId || null;
+        } catch {
+          // Order is created; modal will let admin retry generating the link
+        }
+      }
+
       const orderSnapshot = {
         ...serverOrder,
         _id: serverOrder._id,
@@ -433,7 +545,11 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
         phoneNumber: customer.mobileNumber,
         deliveryAddress: customer.deliveryAddress.trim(),
         city: customer.city.trim(),
-        totalAmount,
+        subtotalAmount: serverOrder.subtotalAmount ?? subtotalAmount,
+        discountAmount: serverOrder.discountAmount ?? discountAmount,
+        totalAmount: serverOrder.totalAmount ?? totalAmount,
+        razorpayPaymentLinkUrl: paymentLinkUrl,
+        razorpayPaymentLinkId: paymentLinkId,
         orderStatus,
         paymentMethod,
         paymentStatus,
@@ -754,6 +870,19 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
       <View style={styles.card}>
         {renderStepHeader(2, 'Add products')}
 
+        {bundles.length > 0 && (
+          <Pressable
+            onPress={() => setBundlePickerOpen(true)}
+            style={styles.bundlePickBtn}
+          >
+            <Boxes size={16} color="#2563EB" />
+            <Text style={styles.bundlePickText}>
+              Add a bundle ({bundles.length} available)
+            </Text>
+            <ChevronDown size={16} color="#2563EB" />
+          </Pressable>
+        )}
+
         {products.length === 0 ? (
           <Text style={styles.emptyHint}>No products available. Add products first.</Text>
         ) : (
@@ -906,8 +1035,46 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
             setPaymentMethod,
           )}
 
+          <Text style={styles.label}>Discount (optional)</Text>
+          <View style={styles.discountRow}>
+            <View style={styles.discountModeGroup}>
+              {[
+                { v: 'flat', l: '₹' },
+                { v: 'percent', l: '%' },
+              ].map(m => {
+                const active = discountMode === m.v;
+                return (
+                  <Pressable
+                    key={m.v}
+                    onPress={() => setDiscountMode(m.v)}
+                    style={[styles.discountModeBtn, active && styles.discountModeBtnActive]}
+                  >
+                    <Text style={[styles.discountModeText, active && styles.discountModeTextActive]}>
+                      {m.l}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              value={discountInput}
+              onChangeText={t => setDiscountInput(t.replace(/[^0-9.]/g, ''))}
+              keyboardType="decimal-pad"
+              placeholder={discountMode === 'flat' ? '0 (flat ₹ off)' : '0 (% off)'}
+              placeholderTextColor="#9CA3AF"
+              style={[styles.input, styles.flex1]}
+            />
+          </View>
+
           <View style={styles.totalBox}>
-            <Text style={styles.totalLabel}>Total amount</Text>
+            <View style={styles.flex1}>
+              {discountAmount > 0 && (
+                <Text style={styles.subtotalNote}>
+                  Subtotal ₹{subtotalAmount} − Discount ₹{discountAmount}
+                </Text>
+              )}
+              <Text style={styles.totalLabel}>Total amount</Text>
+            </View>
             <Text style={styles.totalVal}>₹{totalAmount}</Text>
           </View>
 
@@ -947,6 +1114,58 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
           showToast('Order created successfully', 'success');
         }}
       />
+
+      {/* Bundle Picker Modal */}
+      <Modal
+        visible={bundlePickerOpen}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setBundlePickerOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { marginTop: insets.top + 16 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select bundle</Text>
+              <Pressable onPress={() => setBundlePickerOpen(false)} hitSlop={14} accessibilityLabel="Close">
+                <X size={18} color="#6B7280" />
+              </Pressable>
+            </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[
+                styles.modalBody,
+                { paddingBottom: Math.max(insets.bottom, 16) + 12 },
+              ]}
+            >
+              {bundles.map(b => {
+                const bundleTotal = (b.items || []).reduce((sum, it) => {
+                  const p = it.product;
+                  const price = Number(p?.sizes?.find(s => s.size === it.size)?.price || 0);
+                  return sum + price * Number(it.quantity || 1);
+                }, 0);
+                return (
+                  <Pressable
+                    key={b._id}
+                    onPress={() => addBundleToOrder(b)}
+                    style={styles.bundleOptionCard}
+                  >
+                    <View style={styles.bundleOptionHead}>
+                      <Text style={styles.bundleOptionName}>{b.name}</Text>
+                      <Text style={styles.bundleOptionPrice}>₹{bundleTotal}</Text>
+                    </View>
+                    {(b.items || []).map((it, idx) => (
+                      <Text key={`${it.product?._id || idx}-${it.size}`} style={styles.bundleOptionItem}>
+                        • {it.product?.name || 'Product'} ({it.size}) × {it.quantity}
+                      </Text>
+                    ))}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* Product Picker Modal */}
       <Modal
@@ -1022,6 +1241,50 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   sectionGap: { gap: 12 },
+  bundlePickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  bundlePickText: { flex: 1, fontSize: 13, fontWeight: '700', color: '#1D4ED8' },
+  discountRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  discountModeGroup: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    padding: 3,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  discountModeBtn: {
+    minWidth: 38,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+  },
+  discountModeBtnActive: { backgroundColor: '#2563EB' },
+  discountModeText: { fontSize: 13, fontWeight: '700', color: '#475569' },
+  discountModeTextActive: { color: '#FFFFFF' },
+  subtotalNote: { fontSize: 11, color: '#64748B', marginBottom: 2 },
+  bundleOptionCard: {
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    gap: 4,
+  },
+  bundleOptionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  bundleOptionName: { flex: 1, fontSize: 14, fontWeight: '700', color: '#111827' },
+  bundleOptionPrice: { fontSize: 14, fontWeight: '800', color: '#2563EB' },
+  bundleOptionItem: { fontSize: 12, color: '#475569' },
   disabled: { opacity: 0.6 },
   pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
   skeletonCard: { height: 90, borderRadius: 20 },

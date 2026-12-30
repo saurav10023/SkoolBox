@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   AppState,
   Image,
-  InteractionManager,
   KeyboardAvoidingView,
   Pressable,
   RefreshControl,
@@ -15,7 +14,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import {
   AlertCircle,
   Camera,
@@ -86,10 +85,37 @@ const formatOrderDate = dateStr => {
 
 export default function ProfileScreen() {
   const navigation = useNavigation();
+  const route = useRoute();
   const { user, setUser } = useAuth();
   const { totalBadgeCount, refreshAdminBadges } = useAdmin();
   const { showAlert } = useAppAlert();
   const scrollRef = useRef(null);
+  const ordersYRef = useRef(null);
+  const pendingOrdersScrollRef = useRef(false);
+
+  const shouldFocusOrders = route.name === 'Orders' || Boolean(route.params?.focusOrders);
+
+  const scrollToOrders = useCallback(() => {
+    if (ordersYRef.current === null) {
+      pendingOrdersScrollRef.current = true;
+      return;
+    }
+    pendingOrdersScrollRef.current = false;
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({
+        y: Math.max(0, ordersYRef.current - 12),
+        animated: true,
+      });
+    });
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!user || !shouldFocusOrders) return undefined;
+      const timer = setTimeout(scrollToOrders, 120);
+      return () => clearTimeout(timer);
+    }, [user, shouldFocusOrders, scrollToOrders]),
+  );
 
   const [orders, setOrders] = useState([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
@@ -196,7 +222,7 @@ export default function ProfileScreen() {
     useCallback(() => {
       if (!userId) return undefined;
       let cancelled = false;
-      const task = InteractionManager.runAfterInteractions(() => {
+      const rafId = requestAnimationFrame(() => {
         if (!cancelled) {
           loadProfileLists({ isCancelled: () => cancelled });
         }
@@ -210,7 +236,7 @@ export default function ProfileScreen() {
 
       return () => {
         cancelled = true;
-        task.cancel();
+        cancelAnimationFrame(rafId);
         appSub.remove();
       };
     }, [userId, loadProfileLists]),
@@ -940,7 +966,15 @@ export default function ProfileScreen() {
           </View>
 
         {/* ── My Orders ── */}
-          <View style={styles.glassCard}>
+          <View
+            style={styles.glassCard}
+            onLayout={e => {
+              ordersYRef.current = e.nativeEvent.layout.y;
+              if (pendingOrdersScrollRef.current) {
+                scrollToOrders();
+              }
+            }}
+          >
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>My orders</Text>
 

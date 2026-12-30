@@ -1,4 +1,6 @@
 // src/admin/productUtils.js
+import { normalizeCategory } from '@/utils/product';
+
 export const SIZE_LOW_THRESHOLD = 3;
 export const TOTAL_LOW_THRESHOLD = 5;
 
@@ -47,7 +49,7 @@ export const formatPriceRange = product => {
   return min === max ? formatAmount(min) : `${formatAmount(min)} – ${formatAmount(max)}`;
 };
 
-export const getCategory = product => product.category?.trim().toLowerCase() || 'uncategorized';
+export const getCategory = product => normalizeCategory(product.category) || 'uncategorized';
 
 export const titleCase = value => value.charAt(0).toUpperCase() + value.slice(1);
 

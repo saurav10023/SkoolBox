@@ -4,11 +4,13 @@ import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, TextInput
 import { launchImageLibrary } from 'react-native-image-picker';
 import { AlertCircle, ImagePlus, Plus, Trash2, X } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
+import { getVariantTerm, normalizeCategory } from '@/utils/product';
 import AdminSheet, { sheetStyles } from './AdminSheet';
 import { COLORS, titleCase } from './productUtils';
 
 const MAX_IMAGES = 5;
 const SIZE_PRESETS = ['S', 'M', 'L', 'XL', 'XXL'];
+const STATIONERY_PRESETS = ['Single', 'Pack of 2', 'Pack of 5', 'Pack of 10', 'Set'];
 
 const isBlankRow = s => !s.size.trim() && s.price === '' && s.stock === '';
 
@@ -20,7 +22,7 @@ export default function ProductModal({ product, categories = [], onClose, onSave
   const [form, setForm] = useState(() => ({
     name: product?.name || '',
     description: product?.description || '',
-    category: product?.category || '',
+    category: normalizeCategory(product?.category) || '',
     sizes: product?.sizes?.length
       ? product.sizes.map(s =>
           newRow({ size: String(s.size ?? ''), price: String(s.price ?? ''), stock: String(s.stock ?? '') }),
@@ -121,7 +123,7 @@ export default function ProductModal({ product, categories = [], onClose, onSave
       const data = new FormData();
       data.append('name', form.name.trim());
       data.append('description', form.description);
-      data.append('category', form.category.toLowerCase().trim());
+      data.append('category', normalizeCategory(form.category));
       data.append('sizes', JSON.stringify(sizes));
       if (isEdit) data.append('existingImages', JSON.stringify(existingImages));
       newImages.forEach(file => data.append('images', file));
@@ -224,11 +226,11 @@ export default function ProductModal({ product, categories = [], onClose, onSave
       </View>
 
       {field('Product name', form.name, 'name', { required: true })}
-      {field('Category', form.category, 'category', { required: true, placeholder: 'e.g. uniform, bag', autoCapitalize: 'none' })}
+      {field('Category', form.category, 'category', { required: true, placeholder: 'e.g. uniform, bag, stationery, socks', autoCapitalize: 'none' })}
       {categories.length > 0 && (
         <View style={styles.wrap}>
           {categories.map(name => {
-            const active = form.category.trim().toLowerCase() === name;
+            const active = normalizeCategory(form.category) === name;
             return (
               <Pressable key={name} onPress={() => update({ category: name })} style={[styles.pill, active && styles.pillActive]} accessibilityRole="button" accessibilityState={{ selected: active }}>
                 <Text style={[styles.pillText, active && styles.pillTextActive]}>{titleCase(name)}</Text>
@@ -239,13 +241,15 @@ export default function ProductModal({ product, categories = [], onClose, onSave
       )}
       {field('Description', form.description, 'description', { multiline: true, textAlignVertical: 'top' })}
 
-      <Text style={styles.label}>Sizes, prices and stock *</Text>
+      <Text style={styles.label}>{getVariantTerm(form.category).plural}, prices and stock *</Text>
       <View style={styles.wrap}>
-        {SIZE_PRESETS.filter(s => !usedSizes.includes(s.toLowerCase())).map(size => (
-          <Pressable key={size} onPress={() => addSize(size)} style={styles.pill} accessibilityRole="button" accessibilityLabel={`Add size ${size}`}>
-            <Text style={styles.pillText}>+ {size}</Text>
-          </Pressable>
-        ))}
+        {(normalizeCategory(form.category) === 'stationery' ? STATIONERY_PRESETS : SIZE_PRESETS)
+          .filter(s => !usedSizes.includes(s.toLowerCase()))
+          .map(size => (
+            <Pressable key={size} onPress={() => addSize(size)} style={styles.pill} accessibilityRole="button" accessibilityLabel={`Add size ${size}`}>
+              <Text style={styles.pillText}>+ {size}</Text>
+            </Pressable>
+          ))}
         <Pressable onPress={() => addSize()} style={[styles.pill, styles.pillActive]} accessibilityRole="button">
           <Plus size={13} color={COLORS.primary} />
           <Text style={[styles.pillText, styles.pillTextActive]}>Custom</Text>
@@ -258,7 +262,14 @@ export default function ProductModal({ product, categories = [], onClose, onSave
           <View key={s.key} style={[styles.sizeBox, !!problem && styles.invalid]}>
             <View style={styles.sizeRow}>
               {[
-                { name: 'size', label: 'Size', placeholder: 'M / 10' },
+                {
+                  name: 'size',
+                  label: getVariantTerm(form.category).singular,
+                  placeholder:
+                    normalizeCategory(form.category) === 'stationery'
+                      ? 'Single / Pack of 5'
+                      : 'M / 10',
+                },
                 { name: 'price', label: 'Price ₹', placeholder: '0', keyboardType: 'decimal-pad' },
                 { name: 'stock', label: 'Stock', placeholder: '0', keyboardType: 'number-pad' },
               ].map(({ name, label, ...inputProps }) => (

@@ -27,11 +27,18 @@ import {
   X,
 } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
+import {
+  CORE_CATEGORIES,
+  dedupeProducts,
+  getCategoryQueryAliases,
+  getVariantTerm,
+  normalizeCategory,
+} from '@/utils/product';
 import storage from '@/utils/storage';
 import Footer from '@/components/Footer';
 import ProductCard, { SkeletonCard } from '@/components/ProductCard';
 
-const CATEGORIES = ['all', 'uniform', 'bag', 'stationery', 'socks'];
+const CATEGORIES = ['all', ...CORE_CATEGORIES];
 const SORT_OPTIONS = [
   { id: 'newest', label: 'Newest' },
   { id: 'priceAsc', label: 'Price: Low–High' },
@@ -39,6 +46,7 @@ const SORT_OPTIONS = [
   { id: 'oldest', label: 'Oldest' },
 ];
 const DEFAULT_SIZE_SUGGESTIONS = ['S', 'M', 'L', 'XL', '28', '30', '32', '34'];
+const STATIONERY_SIZE_SUGGESTIONS = ['Single', 'Pack of 2', 'Pack of 5', 'Pack of 10', 'Set'];
 const BLUE = '#2563EB';
 const H_PADDING = 16;
 const GAP = 12;
@@ -50,7 +58,10 @@ export default function CatalogScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenW } = useWindowDimensions();
 
-  const activeCategory = route.params?.category || 'all';
+  const activeCategory = route.params?.category
+    ? normalizeCategory(route.params.category)
+    : 'all';
+  const variantTerm = getVariantTerm(activeCategory);
   const searchTerm = route.params?.search?.trim() || '';
 
   const [sizeFilter, setSizeFilter] = useState('');
@@ -101,23 +112,36 @@ export default function CatalogScreen() {
       sortBy,
     ],
     queryFn: async () => {
+      const categoryTargets =
+        activeCategory !== 'all' ? getCategoryQueryAliases(activeCategory) : [null];
+
       if (usesFilterEndpoint) {
-        const params = { isAvailable: 'true', limit: 100 };
-        if (searchTerm) params.name = searchTerm;
-        if (activeCategory !== 'all') params.category = activeCategory;
-        if (sizeFilter.trim()) params.size = sizeFilter.trim();
-        if (minPrice.trim()) params.minPrice = minPrice.trim();
-        if (maxPrice.trim()) params.maxPrice = maxPrice.trim();
-        if (inStockOnly) params.inStock = 'true';
-        if (sortBy && sortBy !== 'newest') params.sort = sortBy;
-        const res = await API.get('/api/v1/products/filter', { params });
-        return res.data?.data?.products || [];
+        const baseParams = { isAvailable: 'true', limit: 100 };
+        if (searchTerm) baseParams.name = searchTerm;
+        if (sizeFilter.trim()) baseParams.size = sizeFilter.trim();
+        if (minPrice.trim()) baseParams.minPrice = minPrice.trim();
+        if (maxPrice.trim()) baseParams.maxPrice = maxPrice.trim();
+        if (inStockOnly) baseParams.inStock = 'true';
+        if (sortBy && sortBy !== 'newest') baseParams.sort = sortBy;
+
+        const responses = await Promise.all(
+          categoryTargets.map(cat =>
+            API.get('/api/v1/products/filter', {
+              params: cat ? { ...baseParams, category: cat } : baseParams,
+            }),
+          ),
+        );
+        return dedupeProducts(responses.map(res => res.data?.data?.products || []));
       }
 
-      const params = { available: 'true' };
-      if (activeCategory !== 'all') params.category = activeCategory;
-      const res = await API.get('/api/v1/products', { params });
-      const list = res.data?.data || [];
+      const responses = await Promise.all(
+        categoryTargets.map(cat =>
+          API.get('/api/v1/products', {
+            params: cat ? { available: 'true', category: cat } : { available: 'true' },
+          }),
+        ),
+      );
+      const list = dedupeProducts(responses.map(res => res.data?.data || []));
       if (defaultCacheKey) {
         storage.setCachedQuery(defaultCacheKey, list);
       }
@@ -172,9 +196,13 @@ export default function CatalogScreen() {
         if (s?.size) found.add(String(s.size).trim());
       });
     });
-    if (found.size === 0) return DEFAULT_SIZE_SUGGESTIONS;
+    if (found.size === 0) {
+      return activeCategory === 'stationery'
+        ? STATIONERY_SIZE_SUGGESTIONS
+        : DEFAULT_SIZE_SUGGESTIONS;
+    }
     return Array.from(found).slice(0, 14);
-  }, [products]);
+  }, [products, activeCategory]);
 
   const openFilterSheet = useCallback(() => {
     setDraftSize(sizeFilter);
@@ -398,9 +426,9 @@ export default function CatalogScreen() {
                 <Pressable
                   onPress={() => setSizeFilter('')}
                   style={styles.filterTag}
-                  accessibilityLabel="Remove size filter"
+                  accessibilityLabel={`Remove ${variantTerm.lower} filter`}
                 >
-                  <Text style={styles.filterTagText}>Size {sizeFilter.trim()}</Text>
+                  <Text style={styles.filterTagText}>{variantTerm.singular} {sizeFilter.trim()}</Text>
                   <X size={13} color={BLUE} />
                 </Pressable>
               )}
@@ -480,6 +508,8 @@ export default function CatalogScreen() {
       searchTerm,
       clearSearch,
       sizeFilter,
+      variantTerm.lower,
+      variantTerm.singular,
       minPrice,
       maxPrice,
       clearAllFilters,
@@ -596,14 +626,14 @@ export default function CatalogScreen() {
                   <Text style={styles.stockToggleText}>Show in-stock items only</Text>
                 </Pressable>
 
-                <Text style={styles.filterLabel}>Size</Text>
+                <Text style={styles.filterLabel}>{variantTerm.singular}</Text>
                 <View style={styles.optionsWrap}>
                   <Pressable
                     onPress={() => setDraftSize('')}
                     style={[styles.optionBtn, draftSize.trim() === '' && styles.optionBtnActive]}
                   >
                     <Text style={[styles.optionText, draftSize.trim() === '' && styles.optionTextActive]}>
-                      Any size
+                      Any {variantTerm.lower}
                     </Text>
                   </Pressable>
                   {sizeSuggestions.map(sz => {

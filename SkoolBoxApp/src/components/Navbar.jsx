@@ -15,7 +15,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { StackActions } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Backpack,
@@ -237,7 +236,7 @@ function Navbar({ navigation, route }) {
   /* ── navigation helpers (everything is a stack screen now) ── */
   const goHome = () => {
     if (route.name === 'Home') return;
-    nav.dispatch(StackActions.popToTop()); // Home is the first screen in the stack
+    nav.navigate('Home');
   };
   const goCategory = category => nav.navigate('Catalog', category ? { category } : undefined);
   const goCart = () => nav.navigate('Cart');

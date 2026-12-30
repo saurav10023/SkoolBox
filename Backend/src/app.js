@@ -65,12 +65,14 @@ import orderRouter from "./routes/order.routes.js";
 import paymentRouter from "./routes/payment.routes.js";
 import adminrouter from "./routes/admin.routes.js";
 import analyticsRouter from "./routes/analytics.routes.js"
+import bundleRouter from "./routes/bundle.routes.js";
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/admin/analytics", analyticsRouter)
 app.use("/api/v1/products", productRouter);
 app.use("/api/v1/cart", cartRouter);
 app.use("/api/v1/orders", orderRouter);
 app.use("/api/v1/payment", paymentRouter);
+app.use("/api/v1/bundles", bundleRouter);
 app.use("/api/v1/admin",adminrouter);
 app.use((err, req, res, next) => {
   const statusCode = err.statusCode || 500;

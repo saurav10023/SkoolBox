@@ -13,23 +13,28 @@ import {
 import {
   AlertCircle,
   ArrowUpDown,
+  Boxes,
   ChevronDown,
   Package,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
 import { queryClient } from '@/api/queryClient';
+import { CORE_CATEGORIES } from '@/utils/product';
 import Pulse from '@/components/Pulse';
+import BundleModal from './BundleModal';
 import ConfirmModal from './ConfirmModal';
 import ProductBuyersModal from './ProductBuyersModal';
 import ProductCard from './ProductCard';
 import ProductDetailSheet from './ProductDetailSheet';
 import ProductModal from './ProductModal';
 import StockModal from './StockModal';
-import { COLORS, getCategory, getMinPrice, getStockStatus, titleCase } from './productUtils';
+import { COLORS, formatAmount, getCategory, getMinPrice, getStockStatus, titleCase } from './productUtils';
 
 const GAP = 10;
 const MIN_CARD_WIDTH = 330;
@@ -54,6 +59,9 @@ const compareCategories = (a, b) =>
 
 export default function Products({ showToast, onStatsChange }) {
   const [products, setProducts] = useState([]);
+  const [bundles, setBundles] = useState([]);
+  const [viewMode, setViewMode] = useState('products'); // 'products' | 'bundles'
+  const [bundlesLoading, setBundlesLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -85,9 +93,22 @@ export default function Products({ showToast, onStatsChange }) {
     }
   }, [showToast]);
 
+  const fetchBundles = useCallback(async () => {
+    setBundlesLoading(true);
+    try {
+      const res = await API.get('/api/v1/bundles');
+      setBundles(res.data?.data || []);
+    } catch {
+      showToast('Failed to fetch bundles', 'error');
+    } finally {
+      setBundlesLoading(false);
+    }
+  }, [showToast]);
+
   useEffect(() => {
     fetchProducts();
-  }, [fetchProducts]);
+    fetchBundles();
+  }, [fetchProducts, fetchBundles]);
 
   const notifyChange = useCallback(() => {
     onStatsChange?.();
@@ -132,6 +153,20 @@ export default function Products({ showToast, onStatsChange }) {
     }
   };
 
+  const handleDeleteBundle = async bundleId => {
+    setSheet(null);
+    setBusyId(bundleId);
+    try {
+      await API.delete(`/api/v1/bundles/${bundleId}`);
+      setBundles(prev => prev.filter(b => b._id !== bundleId));
+      showToast('Bundle deleted', 'success');
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to delete bundle'), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const openDetail = useCallback(p => setSheet({ type: 'detail', id: p._id }), []);
   const openStock = useCallback(p => setSheet({ type: 'stock', id: p._id }), []);
   const closeSheet = useCallback(() => setSheet(null), []);
@@ -146,6 +181,13 @@ export default function Products({ showToast, onStatsChange }) {
   const categories = useMemo(
     () => [...new Set(products.map(getCategory))].sort(compareCategories),
     [products],
+  );
+  const modalCategories = useMemo(
+    () =>
+      [...new Set([...CORE_CATEGORIES, ...categories.filter(c => c !== 'uncategorized')])].sort(
+        compareCategories,
+      ),
+    [categories],
   );
   const activeCategory = categories.includes(category) ? category : 'all';
 
@@ -205,6 +247,108 @@ export default function Products({ showToast, onStatsChange }) {
 
   return (
     <View style={styles.gap} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      <View style={styles.modeSwitch}>
+        {[
+          { key: 'products', label: `Products (${products.length})` },
+          { key: 'bundles', label: `Bundles (${bundles.length})` },
+        ].map(tab => {
+          const active = viewMode === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setViewMode(tab.key)}
+              style={[styles.modeBtn, active && styles.modeBtnActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+            >
+              <Text style={[styles.modeText, active && styles.modeTextActive]}>
+                {tab.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {viewMode === 'bundles' ? (
+        <View style={styles.gap}>
+          <View style={styles.bundleTopRow}>
+            <Text style={styles.bundleHint}>
+              Admin-only kits for fast order creation
+            </Text>
+            <Pressable
+              onPress={() => setSheet({ type: 'bundle-add' })}
+              style={styles.primaryBtn}
+              accessibilityRole="button"
+            >
+              <Plus size={17} color="#FFFFFF" />
+              <Text style={styles.primaryText}>New bundle</Text>
+            </Pressable>
+          </View>
+
+          {bundlesLoading && bundles.length === 0 ? (
+            <Pulse style={styles.skeleton} />
+          ) : bundles.length === 0 ? (
+            <View style={styles.stateBox}>
+              <Boxes size={28} color={COLORS.faint} />
+              <Text style={styles.stateTitle}>No bundles yet</Text>
+              <Text style={styles.stateHint}>
+                Group uniform, bag, and stationery items into a one-tap kit.
+              </Text>
+            </View>
+          ) : (
+            bundles.map(b => {
+              const bundleItems = b.items || [];
+              const total = bundleItems.reduce((sum, it) => {
+                const prod = it.product;
+                const price = Number(
+                  prod?.sizes?.find(s => s.size === it.size)?.price || 0,
+                );
+                return sum + price * Number(it.quantity || 1);
+              }, 0);
+              return (
+                <View key={b._id} style={styles.bundleCard}>
+                  <View style={styles.bundleHead}>
+                    <View style={styles.flex1}>
+                      <Text style={styles.bundleName}>{b.name}</Text>
+                      {!!b.description && (
+                        <Text style={styles.bundleDesc}>{b.description}</Text>
+                      )}
+                    </View>
+                    <Text style={styles.bundleTotal}>{formatAmount(total)}</Text>
+                  </View>
+
+                  <View style={styles.bundleItemsList}>
+                    {bundleItems.map((it, idx) => (
+                      <Text key={`${it.product?._id || idx}-${it.size}`} style={styles.bundleItemLine}>
+                        • {it.product?.name || 'Product'} ({it.size}) × {it.quantity}
+                      </Text>
+                    ))}
+                  </View>
+
+                  <View style={styles.bundleActions}>
+                    <Pressable
+                      onPress={() => setSheet({ type: 'bundle-edit', bundle: b })}
+                      style={styles.bundleActionBtn}
+                    >
+                      <Pencil size={14} color={COLORS.primary} />
+                      <Text style={styles.bundleActionText}>Edit</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setSheet({ type: 'bundle-delete', bundle: b })}
+                      disabled={busyId === b._id}
+                      style={[styles.bundleActionBtn, styles.bundleDeleteBtn]}
+                    >
+                      <Trash2 size={14} color={COLORS.danger} />
+                      <Text style={styles.bundleDeleteText}>Delete</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
+      ) : (
+        <>
       <View style={styles.row}>
         <View style={styles.searchBox}>
           <Search size={17} color={COLORS.faint} />
@@ -344,6 +488,25 @@ export default function Products({ showToast, onStatsChange }) {
           );
         })
       )}
+        </>
+      )}
+
+      {(sheet?.type === 'bundle-add' || (sheet?.type === 'bundle-edit' && sheet.bundle)) && (
+        <BundleModal
+          bundle={sheet.type === 'bundle-edit' ? sheet.bundle : undefined}
+          products={products}
+          onClose={closeSheet}
+          onSave={fetchBundles}
+          showToast={showToast}
+        />
+      )}
+      {sheet?.type === 'bundle-delete' && sheet.bundle && (
+        <ConfirmModal
+          message={`Delete bundle "${sheet.bundle.name}"? This cannot be undone.`}
+          onConfirm={() => handleDeleteBundle(sheet.bundle._id)}
+          onCancel={closeSheet}
+        />
+      )}
 
       {sheet?.type === 'detail' && selected && (
         <ProductDetailSheet
@@ -357,7 +520,7 @@ export default function Products({ showToast, onStatsChange }) {
       {(sheet?.type === 'add' || (sheet?.type === 'edit' && selected)) && (
         <ProductModal
           product={sheet.type === 'edit' ? selected : undefined}
-          categories={categories.filter(c => c !== 'uncategorized')}
+          categories={modalCategories}
           onClose={closeSheet}
           onSave={handleProductSaved}
           showToast={showToast}
@@ -381,7 +544,58 @@ export default function Products({ showToast, onStatsChange }) {
 }
 
 const styles = StyleSheet.create({
+  flex1: { flex: 1 },
   gap: { gap: GAP },
+  modeSwitch: {
+    flexDirection: 'row',
+    padding: 4,
+    borderRadius: 999,
+    backgroundColor: COLORS.chip,
+  },
+  modeBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 38,
+    borderRadius: 999,
+  },
+  modeBtnActive: { backgroundColor: COLORS.surface, elevation: 1 },
+  modeText: { fontSize: 13, fontWeight: '600', color: COLORS.muted },
+  modeTextActive: { color: COLORS.primary, fontWeight: '700' },
+  bundleTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  bundleHint: { flex: 1, fontSize: 12, color: COLORS.muted },
+  bundleCard: {
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    gap: 10,
+  },
+  bundleHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  bundleName: { fontSize: 15, fontWeight: '800', color: COLORS.text },
+  bundleDesc: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
+  bundleTotal: { fontSize: 15, fontWeight: '800', color: COLORS.primary },
+  bundleItemsList: { gap: 4 },
+  bundleItemLine: { fontSize: 12, color: COLORS.body },
+  bundleActions: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end' },
+  bundleActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: COLORS.primarySoft,
+  },
+  bundleActionText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
+  bundleDeleteBtn: { backgroundColor: COLORS.dangerSoft },
+  bundleDeleteText: { fontSize: 12, fontWeight: '700', color: COLORS.danger },
   row: { flexDirection: 'row', gap: 8 },
   skeleton: { height: 86, borderRadius: 18 },
   searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
