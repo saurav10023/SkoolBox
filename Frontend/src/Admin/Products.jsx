@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Plus, Package, Tag, Pencil, RefreshCw, Eye, EyeOff, Trash2,
-  ChevronDown, AlertTriangle, PackageX,
+  ChevronDown, AlertTriangle, PackageX, Boxes,
 } from "lucide-react";
 import API from "../api/axios";
+import { normalizeCategory } from "../utils/product";
+import BundleModal from "./BundleModal";
 import ProductModal from "./ProductModal";
 import StockModal from "./StockModal";
 import ConfirmModal from "./ConfirmModal ";
@@ -167,6 +169,9 @@ const ProductCard = ({ product, expanded, onToggle, onEdit, onStock, onToggleAva
 ───────────────────────────────────────────── */
 const Products = ({ showToast }) => {
   const [products, setProducts] = useState([]);
+  const [bundles, setBundles] = useState([]);
+  const [viewMode, setViewMode] = useState("products"); // "products" | "bundles"
+  const [bundleModal, setBundleModal] = useState(null); // null | { bundle? }
   const [loading, setLoading] = useState(true);
   const [editProduct, setEditProduct] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -177,11 +182,23 @@ const Products = ({ showToast }) => {
 
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await API.get("/api/v1/products");
+      const res = await API.get("/api/v1/products", { params: { limit: 500 } });
       setProducts(res.data.data || []);
     } catch { showToast("Failed to fetch products", "error"); }
     finally { setLoading(false); }
   }, [showToast]);
+
+  const fetchBundles = useCallback(async () => {
+    try {
+      const res = await API.get("/api/v1/bundles");
+      setBundles(res.data?.data || []);
+    } catch { showToast("Failed to fetch bundles", "error"); }
+  }, [showToast]);
+
+  useEffect(() => {
+    fetchProducts();
+    fetchBundles();
+  }, [fetchProducts, fetchBundles]);
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
@@ -211,7 +228,7 @@ const Products = ({ showToast }) => {
   };
 
   const grouped = products.reduce((acc, p) => {
-    const cat = p.category?.trim() || "Uncategorized";
+    const cat = normalizeCategory(p.category) || "Uncategorized";
     if (!acc[cat]) acc[cat] = [];
     acc[cat].push(p);
     return acc;
@@ -250,15 +267,110 @@ const Products = ({ showToast }) => {
 
   return (
     <div className="space-y-8" style={{ "--brand": "37,99,235" /* blue-600 */ }}>
-      <div className="flex items-center justify-between">
-        <p className="text-xs text-gray-400 font-medium">{products.length} products</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 rounded-2xl bg-white/60 border border-white/80">
+          {[
+            { key: "products", label: `Products (${products.length})` },
+            { key: "bundles", label: `Bundles (${bundles.length})` },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setViewMode(tab.key)}
+              className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                viewMode === tab.key
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-gray-600 hover:text-blue-700"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         <button
-          onClick={() => setShowAddModal(true)}
+          onClick={() => (viewMode === "bundles" ? setBundleModal({}) : setShowAddModal(true))}
           className="glass-shine glass-btn-primary flex items-center gap-1.5 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-all"
         >
-          <Plus size={15} /> Add Product
+          <Plus size={15} /> {viewMode === "bundles" ? "New Bundle" : "Add Product"}
         </button>
       </div>
+
+      {viewMode === "bundles" ? (
+        <div className="space-y-3">
+          {bundles.length === 0 ? (
+            <div className="glass-card rounded-2xl p-8 text-center space-y-2">
+              <Boxes size={28} className="mx-auto text-blue-300" />
+              <p className="text-sm font-bold text-gray-800">No bundles yet</p>
+              <p className="text-xs text-gray-500">
+                Create admin-only kits combining uniforms, bags, and stationery for fast order creation.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {bundles.map((b) => {
+                const bItems = b.items || [];
+                const total = bItems.reduce((sum, it) => {
+                  const p = it.product;
+                  const price = Number(p?.sizes?.find((s) => s.size === it.size)?.price || 0);
+                  return sum + price * Number(it.quantity || 1);
+                }, 0);
+                return (
+                  <div key={b._id} className="glass-card rounded-2xl p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-extrabold text-gray-900">{b.name}</h3>
+                        {b.description && <p className="text-xs text-gray-500 mt-0.5">{b.description}</p>}
+                      </div>
+                      <span className="text-sm font-black text-blue-600 shrink-0">
+                        ₹{total.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div className="space-y-1 text-xs text-gray-600">
+                      {bItems.map((it, idx) => (
+                        <p key={`${it.product?._id || idx}-${it.size}`}>
+                          • {it.product?.name || "Product"} ({it.size}) × {it.quantity}
+                        </p>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setBundleModal({ bundle: b })}
+                        className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-semibold hover:bg-blue-100"
+                      >
+                        <Pencil size={11} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirm({
+                            message: `Delete bundle "${b.name}"? This cannot be undone.`,
+                            onConfirm: async () => {
+                              setConfirm(null);
+                              try {
+                                await API.delete(`/api/v1/bundles/${b._id}`);
+                                setBundles((prev) => prev.filter((x) => x._id !== b._id));
+                                showToast("Bundle deleted", "success");
+                              } catch {
+                                showToast("Failed to delete bundle", "error");
+                              }
+                            },
+                          })
+                        }
+                        className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-red-50 text-red-600 font-semibold hover:bg-red-100"
+                      >
+                        <Trash2 size={11} /> Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Inventory alerts */}
       {(outOfStockProducts.length > 0 || lowStockProducts.length > 0) && (
@@ -365,7 +477,25 @@ const Products = ({ showToast }) => {
       {showAddModal && <ProductModal onClose={() => setShowAddModal(false)} onSave={fetchProducts} showToast={showToast} />}
       {editProduct && <ProductModal product={editProduct} onClose={() => setEditProduct(null)} onSave={fetchProducts} showToast={showToast} />}
       {stockProduct && <StockModal product={stockProduct} onClose={() => setStockProduct(null)} onSave={fetchProducts} showToast={showToast} />}
-      {confirm && <ConfirmModal message="Delete this product? This cannot be undone." onConfirm={() => handleDelete(confirm)} onCancel={() => setConfirm(null)} />}
+        </>
+      )}
+
+      {confirm && (
+        <ConfirmModal
+          message={typeof confirm === "object" ? confirm.message : "Delete this product? This cannot be undone."}
+          onConfirm={() => (typeof confirm === "object" ? confirm.onConfirm() : handleDelete(confirm))}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
+      {bundleModal && (
+        <BundleModal
+          bundle={bundleModal.bundle}
+          products={products}
+          onClose={() => setBundleModal(null)}
+          onSave={fetchBundles}
+          showToast={showToast}
+        />
+      )}
 
       <style>{`
         .glass-card {

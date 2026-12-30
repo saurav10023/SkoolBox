@@ -7,6 +7,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import API from "../api/axios";
+import { getVariantTerm, normalizeCategory } from "../utils/product";
 
 // TODO: replace with your business WhatsApp number — FULL international
 // format, country code included, no "+", no spaces/dashes.
@@ -276,7 +277,15 @@ const ProductView = () => {
     const fetchProduct = async () => {
       try {
         const res = await API.get(`/api/v1/products/${id}`);
-        setProduct(res.data.data);
+        const item = res.data.data;
+        setProduct(item);
+        if (
+          normalizeCategory(item?.category) === "stationery" &&
+          item?.sizes?.length === 1 &&
+          item.sizes[0]?.size
+        ) {
+          setSelectedSize(item.sizes[0].size);
+        }
       } catch (err) {
         setError(err.response?.data?.message || "Failed to load product");
       } finally {
@@ -299,15 +308,17 @@ const ProductView = () => {
     setQuantity(val);
   };
 
+  const variantTerm = getVariantTerm(product?.category);
+
   // Builds a friendly, product-specific WhatsApp enquiry message
   const getWhatsAppMessage = () => {
     if (!product) return "";
-    const sizeText = selectedSize ? ` (Size: ${selectedSize})` : "";
+    const sizeText = selectedSize ? ` (${variantTerm.singular}: ${selectedSize})` : "";
     let reason;
     if (product.isAvailable === false) {
       reason = "unavailable";
     } else if (selectedSizeOutOfStock) {
-      reason = `out of stock in size ${selectedSize}`;
+      reason = `out of stock in ${variantTerm.lower} ${selectedSize}`;
     } else {
       reason = "out of stock";
     }
@@ -338,7 +349,7 @@ const ProductView = () => {
       return;
     }
     if (!selectedSize) {
-      setCartError("Please select a size first");
+      setCartError(`Please select ${variantTerm.lower === "option" ? "an option" : "a size"} first`);
       return;
     }
 
@@ -369,7 +380,7 @@ const ProductView = () => {
     }
 
     if (!selectedSize) {
-      setCartError("Please select a size first");
+      setCartError(`Please select ${variantTerm.lower === "option" ? "an option" : "a size"} first`);
       return;
     }
 
@@ -557,11 +568,11 @@ const ProductView = () => {
                   </p>
                 )}
 
-                {/* Size Selector */}
+                {/* Option / Size Selector */}
                 {product.sizes?.length > 0 && (
                   <div className="space-y-1.5 pt-0.5">
                     <p className="text-xs sm:text-sm font-bold text-gray-700">
-                      Select Size
+                      Select {variantTerm.singular}
                       {selectedSize && (
                         <span className={`ml-2 text-xs font-bold ${maxQuantity > 0 ? "text-green-600" : "text-red-600"}`}>
                           {maxQuantity > 0 ? "Available" : "Out of Stock"}

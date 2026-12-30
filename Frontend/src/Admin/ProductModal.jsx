@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Plus, X, Upload, Loader2, Trash2 } from "lucide-react";
 import API from "../api/axios";
+import { CORE_CATEGORIES, getVariantTerm, normalizeCategory } from "../utils/product";
+
+const STATIONERY_PRESETS = ["Single", "Pack of 2", "Pack of 5", "Pack of 10", "Set"];
 
 /* ─────────────────────────────────────────────
    PRODUCT FORM MODAL
@@ -11,7 +14,7 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
   const [form, setForm] = useState({
     name: product?.name || "",
     description: product?.description || "",
-    category: product?.category || "",
+    category: normalizeCategory(product?.category) || "",
     sizes: product?.sizes?.map(s => ({
       size: s.size ?? "",
       price: s.price ?? "",
@@ -92,7 +95,7 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
       const data = new FormData();
       data.append("name", form.name.trim());
       data.append("description", form.description);
-      data.append("category", form.category.toLowerCase().trim());
+      data.append("category", normalizeCategory(form.category));
       data.append("sizes", JSON.stringify(normalizedSizes));
       if (isEdit) {
         data.append("existingImages", JSON.stringify(existingImages));
@@ -160,9 +163,28 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
             <input
               value={form.category}
               onChange={e => setForm({ ...form, category: e.target.value })}
-              placeholder="e.g. uniform, bag, stationery"
+              placeholder="e.g. uniform, bag, stationery, socks"
               className="glass-input-wrap w-full px-3 py-3 sm:py-2.5 rounded-xl text-sm bg-transparent focus:outline-none"
             />
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {CORE_CATEGORIES.map(cat => {
+                const active = normalizeCategory(form.category) === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setForm({ ...form, category: cat })}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold capitalize border transition-colors ${
+                      active
+                        ? "bg-blue-600 text-white border-blue-600"
+                        : "bg-white/70 text-gray-700 border-white/80 hover:border-blue-300"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -175,14 +197,40 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
             />
           </div>
 
-          {/* Sizes */}
+          {/* Sizes / Options */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-gray-600">Sizes *</label>
+              <label className="text-xs font-semibold text-gray-600">
+                {getVariantTerm(form.category).plural} *
+              </label>
               <button onClick={addSize} className="text-xs text-blue-600 font-semibold hover:underline flex items-center gap-1">
-                <Plus size={12} /> Add Size
+                <Plus size={12} /> Add {getVariantTerm(form.category).singular}
               </button>
             </div>
+            {normalizeCategory(form.category) === "stationery" && (
+              <div className="flex flex-wrap gap-1.5">
+                {STATIONERY_PRESETS.filter(
+                  preset => !form.sizes.some(s => String(s.size).trim().toLowerCase() === preset.toLowerCase())
+                ).map(preset => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() =>
+                      setForm(prev => ({
+                        ...prev,
+                        sizes: [
+                          ...prev.sizes.filter(s => s.size || s.price !== "" || s.stock !== ""),
+                          { size: preset, price: prev.sizes[prev.sizes.length - 1]?.price ?? "", stock: "" },
+                        ],
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="space-y-3">
               {form.sizes.map((s, i) => (
@@ -197,11 +245,13 @@ const ProductModal = ({ product, onClose, onSave, showToast }) => {
                   )}
                   <div className="grid grid-cols-3 gap-2 pr-6">
                     <div className="space-y-1">
-                      <label className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold">Size</label>
+                      <label className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold">
+                        {getVariantTerm(form.category).singular}
+                      </label>
                       <input
                         value={s.size}
                         onChange={e => handleSizeChange(i, "size", e.target.value)}
-                        placeholder="M / 10"
+                        placeholder={normalizeCategory(form.category) === "stationery" ? "Single / Pack of 5" : "M / 10"}
                         className="glass-input-wrap-sm w-full px-2.5 py-2 rounded-lg text-xs bg-transparent focus:outline-none"
                       />
                     </div>

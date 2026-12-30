@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus, Minus, X, Package, Loader2, FilePlus2, User, ShoppingBag, Settings2,
-  CheckCircle2, UserPlus, Search, Phone,
+  CheckCircle2, UserPlus, Search, Phone, Boxes, Link2, Copy, RefreshCw, Share2,
 } from "lucide-react";
 import API from "../api/axios";
 import { ORDER_STATUSES } from "./constants";
@@ -16,7 +16,11 @@ import { CreateUserPromptModal } from "./CreateOrderUserModals";
 ───────────────────────────────────────────── */
 const CreateOrder = ({ showToast, onOrderCreated }) => {
   const [products, setProducts] = useState([]);
+  const [bundles, setBundles] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [createdOrderModal, setCreatedOrderModal] = useState(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkFeedback, setLinkFeedback] = useState("");
 
   const [selectedUser, setSelectedUser] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -36,6 +40,8 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
   const [quantity, setQuantity] = useState(1);
 
   const [orderItems, setOrderItems] = useState([]);
+  const [discountInput, setDiscountInput] = useState("");
+  const [discountMode, setDiscountMode] = useState("flat"); // "flat" | "percent"
   const [orderStatus, setOrderStatus] = useState("placed");
   const [paymentMethod, setPaymentMethod] = useState("cod");
   const [paymentStatus, setPaymentStatus] = useState("pending");
@@ -43,8 +49,12 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
 
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await API.get("/api/v1/products", { params: { limit: 500 } });
-      setProducts(res.data.data || []);
+      const [prodRes, bundleRes] = await Promise.all([
+        API.get("/api/v1/products", { params: { limit: 500 } }),
+        API.get("/api/v1/bundles").catch(() => ({ data: { data: [] } })),
+      ]);
+      setProducts(prodRes.data.data || []);
+      setBundles(bundleRes.data?.data || []);
     } catch { showToast("Failed to fetch products", "error"); }
     finally { setLoadingProducts(false); }
   }, [showToast]);
@@ -177,7 +187,70 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
 
   const removeItem = (index) => setOrderItems(prev => prev.filter((_, i) => i !== index));
 
-  const totalAmount = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const addBundleToOrder = (bundleId) => {
+    const bundle = bundles.find(b => b._id === bundleId);
+    if (!bundle) return;
+    const bundleItems = bundle.items || [];
+    const additions = [];
+    const skipped = [];
+
+    for (const bi of bundleItems) {
+      const prodId = bi.product?._id || bi.product;
+      const prod = products.find(p => p._id === prodId) || bi.product;
+      const sizeObj = prod?.sizes?.find(s => s.size === bi.size);
+      const qty = Math.max(1, Number(bi.quantity || 1));
+      if (!prod || !sizeObj || Number(sizeObj.stock || 0) <= 0) {
+        skipped.push(`${prod?.name || "Product"} (${bi.size})`);
+        continue;
+      }
+      const existingQty = orderItems.find(i => i.productId === prod._id && i.size === bi.size)?.quantity || 0;
+      if (Number(sizeObj.stock || 0) - existingQty < qty) {
+        skipped.push(`${prod.name} (${bi.size}) — low stock`);
+        continue;
+      }
+      additions.push({
+        productId: prod._id,
+        name: prod.name,
+        size: bi.size,
+        quantity: qty,
+        price: Number(sizeObj.price || 0),
+        maxStock: Number(sizeObj.stock || 0),
+      });
+    }
+
+    if (additions.length === 0) {
+      showToast(`Could not add bundle: ${skipped.join(", ")}`, "error");
+      return;
+    }
+
+    setOrderItems(prev => {
+      const next = [...prev];
+      for (const add of additions) {
+        const idx = next.findIndex(i => i.productId === add.productId && i.size === add.size);
+        if (idx >= 0) {
+          next[idx] = { ...next[idx], quantity: Math.min(add.maxStock, next[idx].quantity + add.quantity) };
+        } else {
+          next.push(add);
+        }
+      }
+      return next;
+    });
+
+    if (skipped.length > 0) {
+      showToast(`Added bundle (${skipped.length} item skipped: low/no stock)`, "error");
+    } else {
+      showToast(`Added "${bundle.name}"`, "success");
+    }
+  };
+
+  const subtotalAmount = orderItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const parsedDiscount = Number(discountInput);
+  const safeInputDiscount = Number.isFinite(parsedDiscount) && parsedDiscount > 0 ? parsedDiscount : 0;
+  const discountAmount =
+    discountMode === "percent"
+      ? Math.round(((subtotalAmount * Math.min(100, safeInputDiscount)) / 100) * 100) / 100
+      : Math.min(subtotalAmount, Math.round(safeInputDiscount * 100) / 100);
+  const totalAmount = Math.max(0, Math.round((subtotalAmount - discountAmount) * 100) / 100);
 
   const resetForm = () => {
     setSelectedUser(null);
@@ -185,6 +258,8 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
     setDropdownOpen(false);
     setCustomer({ customerName: "", mobileNumber: "", email: "", deliveryAddress: "", city: "", pincode: "" });
     setOrderItems([]);
+    setDiscountInput("");
+    setDiscountMode("flat");
     setOrderStatus("placed");
     setPaymentMethod("cod");
     setPaymentStatus("pending");
@@ -209,7 +284,7 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
 
     setSubmitting(true);
     try {
-      await API.post("/api/v1/orders/admin/create", {
+      const res = await API.post("/api/v1/orders/admin/create", {
         userId: selectedUser?._id || undefined,
         customerName: customer.customerName,
         mobileNumber: customer.mobileNumber,
@@ -223,10 +298,29 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
           quantity: i.quantity,
           price: i.price,
         })),
-        totalAmount,
+        discountAmount,
         orderStatus,
         paymentMethod,
         paymentStatus,
+      });
+      const serverOrder = res.data?.data || {};
+      let paymentLinkUrl = serverOrder.razorpayPaymentLinkUrl || "";
+      if (paymentMethod === "online" && paymentStatus === "pending" && totalAmount >= 1 && serverOrder._id) {
+        try {
+          const linkRes = await API.post(`/api/v1/payment/admin/payment-link/${serverOrder._id}`);
+          paymentLinkUrl = linkRes.data?.data?.paymentLinkUrl || "";
+        } catch {
+          // Order created; admin can retry link generation in modal
+        }
+      }
+
+      setLinkFeedback("");
+      setCreatedOrderModal({
+        ...serverOrder,
+        subtotalAmount: serverOrder.subtotalAmount ?? subtotalAmount,
+        discountAmount: serverOrder.discountAmount ?? discountAmount,
+        totalAmount: serverOrder.totalAmount ?? totalAmount,
+        razorpayPaymentLinkUrl: paymentLinkUrl,
       });
       showToast("Order created successfully", "success");
       fetchProducts();
@@ -483,6 +577,28 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
           <h3 className="text-sm font-black text-gray-900">Add Products</h3>
         </div>
 
+        {bundles.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pb-1">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700">
+              <Boxes size={14} /> Quick Bundle:
+            </span>
+            <select
+              value=""
+              onChange={(e) => {
+                if (e.target.value) addBundleToOrder(e.target.value);
+              }}
+              className="glass-input-wrap px-3 py-2 rounded-xl text-xs font-semibold text-blue-800 bg-transparent focus:outline-none"
+            >
+              <option value="">+ Add a bundle ({bundles.length})</option>
+              {bundles.map((b) => (
+                <option key={b._id} value={b._id}>
+                  {b.name} ({(b.items || []).length} items)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {products.length === 0 ? (
           <p className="text-xs text-gray-400">No products available. Add products first.</p>
         ) : (
@@ -623,10 +739,48 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
               ))}
             </div>
           </div>
+          <div className="space-y-1 sm:col-span-2">
+            <label className="text-xs font-semibold text-gray-600">Discount (optional)</label>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex p-1 rounded-xl bg-white/60 border border-white/80">
+                {[
+                  { v: "flat", l: "₹" },
+                  { v: "percent", l: "%" },
+                ].map((m) => (
+                  <button
+                    key={m.v}
+                    type="button"
+                    onClick={() => setDiscountMode(m.v)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      discountMode === m.v ? "bg-blue-600 text-white" : "text-gray-600"
+                    }`}
+                  >
+                    {m.l}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={discountInput}
+                onChange={(e) => setDiscountInput(e.target.value)}
+                placeholder={discountMode === "flat" ? "0 (flat ₹ off)" : "0 (% off)"}
+                className="glass-input-wrap flex-1 px-3 py-2 rounded-xl text-sm bg-transparent focus:outline-none"
+              />
+            </div>
+          </div>
         </div>
 
         <div className="glass-inset-panel flex items-center justify-between px-4 py-3 rounded-xl">
-          <span className="text-sm font-semibold text-gray-600">Total Amount</span>
+          <div>
+            {discountAmount > 0 && (
+              <p className="text-[11px] text-gray-500">
+                Subtotal ₹{subtotalAmount} − Discount ₹{discountAmount}
+              </p>
+            )}
+            <span className="text-sm font-semibold text-gray-600">Total Amount</span>
+          </div>
           <span className="text-lg font-black text-blue-600">₹{totalAmount}</span>
         </div>
 
@@ -648,6 +802,158 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
         onClose={() => setCreateUserModalOpen(false)}
         onUserCreated={handleNewUserCreated}
       />
+
+      {createdOrderModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setCreatedOrderModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-md rounded-3xl p-5 space-y-4 bg-white/90"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={20} className="text-green-600 shrink-0" />
+                <div>
+                  <h3 className="text-base font-black text-gray-900">
+                    Order #{createdOrderModal.orderNumber || createdOrderModal._id?.slice(-6).toUpperCase()} Created
+                  </h3>
+                  <p className="text-xs text-gray-500">{createdOrderModal.customerName}</p>
+                </div>
+              </div>
+              <button onClick={() => setCreatedOrderModal(null)} className="text-gray-400 hover:text-gray-600 p-1">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="glass-inset-panel rounded-2xl p-3 space-y-1 text-xs">
+              {Number(createdOrderModal.discountAmount) > 0 && (
+                <>
+                  <div className="flex justify-between text-gray-600">
+                    <span>Subtotal</span>
+                    <span>₹{createdOrderModal.subtotalAmount}</span>
+                  </div>
+                  <div className="flex justify-between text-green-700 font-semibold">
+                    <span>Discount</span>
+                    <span>-₹{createdOrderModal.discountAmount}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between text-sm font-black text-gray-900 pt-1">
+                <span>Total</span>
+                <span className="text-blue-600">₹{createdOrderModal.totalAmount}</span>
+              </div>
+            </div>
+
+            {createdOrderModal.paymentMethod === "online" && Number(createdOrderModal.totalAmount || 0) >= 1 && (
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900">
+                  <Link2 size={14} />
+                  {createdOrderModal.paymentStatus === "paid"
+                    ? "Online Payment Confirmed (Paid)"
+                    : "Razorpay Payment Link"}
+                </div>
+
+                {createdOrderModal.paymentStatus === "paid" ? (
+                  <p className="text-xs text-green-700 font-semibold">
+                    Payment verified and recorded.
+                  </p>
+                ) : createdOrderModal.razorpayPaymentLinkUrl ? (
+                  <>
+                    <p className="text-xs text-blue-700 font-semibold break-all">
+                      {createdOrderModal.razorpayPaymentLinkUrl}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard?.writeText(createdOrderModal.razorpayPaymentLinkUrl).catch(() => {});
+                          setLinkFeedback("Payment link copied!");
+                        }}
+                        className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-50"
+                      >
+                        <Copy size={13} /> Copy Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const digits = String(createdOrderModal.phoneNumber || "").replace(/\D/g, "").slice(-10);
+                          const label = createdOrderModal.orderNumber || createdOrderModal._id?.slice(-6).toUpperCase();
+                          const msg = encodeURIComponent(
+                            `Hi ${createdOrderModal.customerName || ""}, please pay ₹${createdOrderModal.totalAmount} for your Skool Box Order #${label} using this secure Razorpay link:\n${createdOrderModal.razorpayPaymentLinkUrl}`
+                          );
+                          window.open(digits.length === 10 ? `https://wa.me/91${digits}?text=${msg}` : `https://wa.me/?text=${msg}`, "_blank", "noopener,noreferrer");
+                        }}
+                        className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-green-600 text-white text-xs font-bold hover:bg-green-700"
+                      >
+                        <Share2 size={13} /> WhatsApp
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={linkBusy}
+                      onClick={async () => {
+                        setLinkBusy(true);
+                        setLinkFeedback("");
+                        try {
+                          const res = await API.post(`/api/v1/payment/admin/payment-link/${createdOrderModal._id}/sync`);
+                          const d = res.data?.data || {};
+                          setCreatedOrderModal(prev => ({ ...prev, paymentStatus: d.paymentStatus || prev.paymentStatus }));
+                          setLinkFeedback(d.paid ? "Payment confirmed as Paid!" : `Link status: ${d.linkStatus || "pending"}`);
+                          if (d.paid) onOrderCreated?.();
+                        } catch (err) {
+                          setLinkFeedback(err.response?.data?.message || "Failed to sync payment status");
+                        } finally {
+                          setLinkBusy(false);
+                        }
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold hover:bg-teal-700 disabled:opacity-60"
+                    >
+                      <RefreshCw size={13} className={linkBusy ? "animate-spin" : ""} />
+                      {linkBusy ? "Checking..." : "Verify / Sync Payment"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={linkBusy}
+                    onClick={async () => {
+                      setLinkBusy(true);
+                      setLinkFeedback("");
+                      try {
+                        const res = await API.post(`/api/v1/payment/admin/payment-link/${createdOrderModal._id}`);
+                        setCreatedOrderModal(prev => ({
+                          ...prev,
+                          razorpayPaymentLinkUrl: res.data?.data?.paymentLinkUrl || "",
+                        }));
+                        setLinkFeedback("Payment link ready!");
+                      } catch (err) {
+                        setLinkFeedback(err.response?.data?.message || "Failed to generate link");
+                      } finally {
+                        setLinkBusy(false);
+                      }
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    <Link2 size={13} />
+                    {linkBusy ? "Generating..." : "Generate Razorpay Link"}
+                  </button>
+                )}
+                {linkFeedback && <p className="text-[11px] font-semibold text-gray-600">{linkFeedback}</p>}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCreatedOrderModal(null)}
+              className="glass-btn-primary w-full py-2.5 rounded-xl text-sm font-semibold text-white"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
 
       <style>{`
         .glass-card {

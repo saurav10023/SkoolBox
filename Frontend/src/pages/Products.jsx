@@ -2,8 +2,15 @@ import { useEffect, useState, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ShoppingBag, AlertCircle, Tag, SlidersHorizontal, X, PackageX, Layers } from "lucide-react";
 import API from "../api/axios";
+import {
+  CORE_CATEGORIES,
+  dedupeProducts,
+  getCategoryQueryAliases,
+  getVariantTerm,
+  normalizeCategory,
+} from "../utils/product";
 
-const CATEGORIES = ["all", "uniform", "bag", "stationery", "socks"];
+const CATEGORIES = ["all", ...CORE_CATEGORIES];
 
 /* ─────────────────────────────────────────────────────────
    Liquid Glass tokens — same recipe/brand blue as the rest of
@@ -146,7 +153,9 @@ const Products = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const activeCategory = searchParams.get("category") || "all";
+  const activeCategory = searchParams.get("category")
+    ? normalizeCategory(searchParams.get("category"))
+    : "all";
   const searchTerm = searchParams.get("search")?.trim() || "";
 
   useEffect(() => {
@@ -156,17 +165,33 @@ const Products = () => {
       setLoading(true);
       setError("");
       try {
+        const categoryTargets =
+          activeCategory !== "all" ? getCategoryQueryAliases(activeCategory) : [null];
+
         if (searchTerm) {
-          const params = new URLSearchParams({ name: searchTerm, limit: "100" });
-          if (activeCategory !== "all") params.set("category", activeCategory);
-          const res = await API.get(`/api/v1/products/filter?${params.toString()}`);
-          if (!ignore) setProducts(res.data?.data?.products || []);
+          const responses = await Promise.all(
+            categoryTargets.map((cat) => {
+              const params = new URLSearchParams({ name: searchTerm, limit: "100" });
+              if (cat) params.set("category", cat);
+              return API.get(`/api/v1/products/filter?${params.toString()}`);
+            }),
+          );
+          if (!ignore) {
+            setProducts(dedupeProducts(responses.map((res) => res.data?.data?.products || [])));
+          }
         } else {
-          const url = activeCategory === "all"
-            ? "/api/v1/products"
-            : `/api/v1/products?category=${encodeURIComponent(activeCategory)}`;
-          const res = await API.get(url);
-          if (!ignore) setProducts(res.data?.data || []);
+          const responses = await Promise.all(
+            categoryTargets.map((cat) =>
+              API.get(
+                cat
+                  ? `/api/v1/products?category=${encodeURIComponent(cat)}`
+                  : "/api/v1/products",
+              ),
+            ),
+          );
+          if (!ignore) {
+            setProducts(dedupeProducts(responses.map((res) => res.data?.data || [])));
+          }
         }
       } catch (err) {
         if (!ignore) setError(err.response?.data?.message || "Failed to load products");
@@ -316,6 +341,7 @@ const Products = () => {
                 const isOutOfStock = !product.sizes?.length || product.sizes.every(s => Number(s.stock) <= 0);
                 const totalStock = product.sizes?.reduce((sum, s) => sum + Number(s.stock || 0), 0) ?? null;
                 const isLowStock = !isOutOfStock && totalStock !== null && totalStock <= 5;
+                const variantTerm = getVariantTerm(product.category);
 
                 return (
                   <Reveal key={product._id} delay={(i % 10) * 40}>
@@ -360,11 +386,10 @@ const Products = () => {
                           </div>
                         )}
 
-                        {/* Sizes badge */}
                         {!isOutOfStock && product.sizes?.length > 0 && (
                           <div className="glass-badge absolute bottom-2 right-2 flex items-center gap-1 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded-lg">
                             <Layers size={10} />
-                            {product.sizes.length} size{product.sizes.length > 1 ? "s" : ""}
+                            {product.sizes.length} {product.sizes.length > 1 ? variantTerm.lowerPlural : variantTerm.lower}
                           </div>
                         )}
                       </div>
