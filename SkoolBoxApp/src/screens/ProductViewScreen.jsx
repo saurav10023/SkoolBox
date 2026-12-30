@@ -228,7 +228,10 @@ export default function ProductViewScreen() {
           <AlertCircle size={28} color="#EF4444" />
         </View>
         <Text style={styles.errorMsg}>{error || 'Product not found'}</Text>
-        <Pressable onPress={() => navigation.goBack()} style={styles.primaryBtnSolid}>
+        <Pressable
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
+          style={styles.primaryBtnSolid}
+        >
           <Text style={styles.primaryBtnText}>Go Back</Text>
         </Pressable>
       </View>

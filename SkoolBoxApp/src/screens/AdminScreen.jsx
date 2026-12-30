@@ -269,7 +269,7 @@ export default function AdminScreen() {
 
   useEffect(() => {
     if (authLoading || isAdmin) return;
-    navigation.replace(user ? 'Home' : 'Login');
+    navigation.navigate(user ? 'Home' : 'Login');
   }, [user, isAdmin, authLoading, navigation]);
 
   if (authLoading) {

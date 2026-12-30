@@ -22,12 +22,12 @@ import { useAdmin } from '@/context/AdminContext';
 import useReduceMotion from '@/hooks/useReduceMotion';
 
 const BLUE = '#2563EB';
-const BLUE_SOFT = '#EFF6FF';
+const BLUE_SOFT = 'rgba(239, 246, 255, 0.95)';
 const PURPLE = '#7E22CE';
-const PURPLE_SOFT = '#F3E8FF';
-const MUTED = '#6B7280';
-const SURFACE = '#FFFFFF';
-const BORDER = '#EEF2F7';
+const PURPLE_SOFT = 'rgba(243, 232, 255, 0.95)';
+const MUTED = '#64748B';
+const SURFACE = 'rgba(255, 255, 255, 0.94)';
+const BORDER = 'rgba(219, 234, 254, 0.9)';
 
 const TAB_META = {
   Home: { label: 'Home', Icon: Home },
@@ -272,10 +272,10 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: BORDER,
     paddingTop: 6,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.07,
+    shadowRadius: 14,
     elevation: 10,
   },
   row: {

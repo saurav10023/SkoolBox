@@ -5,6 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import { ChevronRight, ShoppingBag } from 'lucide-react-native';
 import Pulse from '@/components/Pulse';
 import { getMinPrice, getVariantTerm, isProductOutOfStock, isSetProduct } from '@/utils/product';
+import { GLASS_COLORS, GLASS_SHADOW } from '@/utils/theme';
 
 function ProductCard({ product, width, showSetBadge = false, FallbackIcon = ShoppingBag }) {
   const navigation = useNavigation();
@@ -15,8 +16,6 @@ function ProductCard({ product, width, showSetBadge = false, FallbackIcon = Shop
   const sizeCount = product.sizes?.length ?? 0;
   const variantTerm = getVariantTerm(product.category);
   const image = product.images?.[0];
-  const totalStock = (product.sizes ?? []).reduce((sum, v) => sum + Number(v.stock || 0), 0);
-  const lowStock = !outOfStock && totalStock > 0 && totalStock <= 5;
 
   const open = useCallback(
     () => navigation.navigate('ProductDetail', { id: product._id }),
@@ -49,12 +48,6 @@ function ProductCard({ product, width, showSetBadge = false, FallbackIcon = Shop
         {(outOfStock || isSet) && (
           <View style={[styles.badge, outOfStock && styles.badgeOut]}>
             <Text style={styles.badgeText}>{outOfStock ? 'Sold out' : 'Set'}</Text>
-          </View>
-        )}
-
-        {lowStock && (
-          <View style={styles.lowBadge}>
-            <Text style={styles.badgeText}>Only {totalStock} left</Text>
           </View>
         )}
       </View>
@@ -101,42 +94,48 @@ export const SkeletonCard = memo(({ width }) => (
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   card: {
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#EEF2F7',
-    backgroundColor: '#FFFFFF',
+    borderColor: GLASS_COLORS.border,
+    backgroundColor: GLASS_COLORS.surface,
     overflow: 'hidden',
+    ...GLASS_SHADOW,
   },
-  pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
+  pressed: { opacity: 0.88, transform: [{ scale: 0.975 }] },
   fill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  imageWrap: { aspectRatio: 1, backgroundColor: '#F1F5F9' },
-  dim: { backgroundColor: 'rgba(255,255,255,0.55)' },
+  imageWrap: {
+    aspectRatio: 1,
+    margin: 6,
+    borderRadius: 15,
+    backgroundColor: '#EEF3FA',
+    overflow: 'hidden',
+  },
+  dim: { backgroundColor: 'rgba(255,255,255,0.58)' },
 
   badge: {
     position: 'absolute',
     top: 8,
     left: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: '#2563EB',
+    backgroundColor: 'rgba(29, 78, 216, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.45)',
   },
-  lowBadge: {
-    position: 'absolute',
-    left: 8,
-    bottom: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#B45309',
-  },
-  badgeOut: { backgroundColor: '#111827' },
+  badgeOut: { backgroundColor: 'rgba(15, 23, 42, 0.85)' },
   badgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
 
-  info: { padding: 10 },
-  name: { minHeight: 36, fontSize: 13, lineHeight: 18, fontWeight: '600', color: '#1F2937' },
-  meta: { marginTop: 2, fontSize: 11, color: '#6B7280' },
+  info: { paddingHorizontal: 10, paddingBottom: 11, paddingTop: 4 },
+  name: {
+    minHeight: 36,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: GLASS_COLORS.text,
+  },
+  meta: { marginTop: 2, fontSize: 11, fontWeight: '500', color: GLASS_COLORS.muted },
   priceRow: {
     marginTop: 8,
     flexDirection: 'row',
@@ -144,18 +143,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 6,
   },
-  price: { flexShrink: 1, fontSize: 16, fontWeight: '800', color: '#111827', letterSpacing: -0.3 },
-  priceOut: { color: '#9CA3AF' },
-  from: { fontSize: 11, fontWeight: '500', color: '#6B7280' },
+  price: {
+    flexShrink: 1,
+    minWidth: 0,
+    fontSize: 16,
+    fontWeight: '800',
+    color: GLASS_COLORS.primaryDeep,
+    letterSpacing: -0.3,
+  },
+  priceOut: { color: GLASS_COLORS.faint },
+  from: { fontSize: 11, fontWeight: '500', color: GLASS_COLORS.muted },
   arrow: {
     width: 30,
     height: 30,
-    borderRadius: 10,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EFF6FF',
+    backgroundColor: GLASS_COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: GLASS_COLORS.borderBlue,
   },
-  arrowOut: { backgroundColor: '#F3F4F6' },
+  arrowOut: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0' },
   skelLine: { height: 12, borderRadius: 999, overflow: 'hidden', marginVertical: 4 },
   skelLineWide: { width: '80%' },
   skelLineShort: { width: '40%' },

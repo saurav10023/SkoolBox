@@ -410,16 +410,9 @@ const createAdminPaymentLink = asyncHandler(async (req, res) => {
   );
 });
 
-/* ---------------- ADMIN: SYNC RAZORPAY PAYMENT LINK STATUS ---------------- */
-const syncAdminPaymentLink = asyncHandler(async (req, res) => {
-  const { orderId } = req.params;
-  if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {
-    throw new ApiError(400, "Valid orderId is required");
-  }
-
-  const order = await Order.findById(orderId);
-  if (!order) {
-    throw new ApiError(404, "Order not found");
+const syncPaymentLinkForOrder = async (order) => {
+  if (order.orderStatus === "cancelled") {
+    throw new ApiError(400, "Cannot sync payment for a cancelled order");
   }
   if (!order.razorpayPaymentLinkId) {
     throw new ApiError(400, "No Razorpay payment link found for this order");
@@ -436,17 +429,58 @@ const syncAdminPaymentLink = asyncHandler(async (req, res) => {
     await order.save();
   }
 
+  return {
+    paid: order.paymentStatus === "paid",
+    paymentStatus: order.paymentStatus,
+    linkStatus: link?.status || "unknown",
+    paymentLinkUrl: order.razorpayPaymentLinkUrl,
+    order,
+  };
+};
+
+/* ---------------- ADMIN: SYNC RAZORPAY PAYMENT LINK STATUS ---------------- */
+const syncAdminPaymentLink = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(400, "Valid orderId is required");
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, "Order not found");
+  }
+
+  const result = await syncPaymentLinkForOrder(order);
   return res.status(200).json(
     new ApiResponse(
       200,
-      {
-        paid: order.paymentStatus === "paid",
-        paymentStatus: order.paymentStatus,
-        linkStatus: link?.status || "unknown",
-        paymentLinkUrl: order.razorpayPaymentLinkUrl,
-        order,
-      },
-      order.paymentStatus === "paid" ? "Payment confirmed as paid" : `Link status: ${link?.status || "pending"}`
+      result,
+      result.paid ? "Payment confirmed as paid" : `Link status: ${result.linkStatus}`
+    )
+  );
+});
+
+/* ---------------- USER: SYNC OWN ORDER PAYMENT LINK STATUS ---------------- */
+const syncUserPaymentLink = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  if (!orderId || !mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(400, "Valid orderId is required");
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, "Order not found");
+  }
+  if (!order.user || order.user.toString() !== req.user._id.toString()) {
+    throw new ApiError(403, "Unauthorized access to this order");
+  }
+
+  const result = await syncPaymentLinkForOrder(order);
+  return res.status(200).json(
+    new ApiResponse(
+      200,
+      result,
+      result.paid ? "Payment confirmed as paid" : `Link status: ${result.linkStatus}`
     )
   );
 });
@@ -457,4 +491,5 @@ export {
   handlePaymentFailure,
   createAdminPaymentLink,
   syncAdminPaymentLink,
+  syncUserPaymentLink,
 };

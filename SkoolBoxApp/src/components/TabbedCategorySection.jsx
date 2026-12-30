@@ -13,6 +13,7 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import CategorySection from '@/components/CategorySection';
 import useCategoryProducts from '@/hooks/UseCategoryProducts';
 import { isSetProduct } from '@/utils/product';
+import { GLASS_COLORS, GLASS_SHADOW } from '@/utils/theme';
 
 const PAD = 4; // inner padding of the track
 
@@ -152,9 +153,12 @@ const styles = StyleSheet.create({
   track: {
     flexDirection: 'row',
     padding: PAD,
-    marginBottom: 12,
+    marginBottom: 14,
     borderRadius: 999,
-    backgroundColor: '#EEF2F7',
+    backgroundColor: GLASS_COLORS.surfaceSoft,
+    borderWidth: 1,
+    borderColor: GLASS_COLORS.border,
+    ...GLASS_SHADOW,
   },
   indicator: {
     position: 'absolute',
@@ -163,16 +167,17 @@ const styles = StyleSheet.create({
     left: PAD,
     zIndex: 0,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    elevation: 1,
+    backgroundColor: GLASS_COLORS.primary,
+    elevation: 2,
   },
   tab: {
     flex: 1,
     zIndex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 36,
+    minHeight: 38,
+    paddingHorizontal: 4,
   },
-  tabLabel: { fontSize: 12, fontWeight: '600', color: '#6B7280' },
-  tabLabelActive: { color: '#2563EB', fontWeight: '700' },
+  tabLabel: { fontSize: 12, fontWeight: '600', color: GLASS_COLORS.muted },
+  tabLabelActive: { color: '#FFFFFF', fontWeight: '700' },
 });

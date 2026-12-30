@@ -336,7 +336,7 @@ export default function OrderDetail() {
   const currentStepIndex = STATUS_STEPS.indexOf(order?.orderStatus);
   const isCancelled = order?.orderStatus === "cancelled";
   const canCancel   = order?.orderStatus === "placed" || order?.orderStatus === "processing";
-  const canPay      = order?.paymentMethod === "online" && order?.paymentStatus === "pending" && order?.orderStatus === "placed";
+  const canPay      = order?.paymentMethod === "online" && order?.paymentStatus === "pending" && order?.orderStatus !== "cancelled" && Number(order?.totalAmount || 0) >= 1;
   // Mirrors the backend rule: only delivered/cancelled orders (and no refund
   // in progress) can be permanently deleted.
   const canDelete   = order &&
@@ -639,17 +639,55 @@ export default function OrderDetail() {
                     Your order is reserved. Pay ₹{order.totalAmount} to confirm it.
                   </p>
                 </div>
-                <button
-                  onClick={handlePayNow}
-                  disabled={paymentLoading}
-                  className="glass-shine glass-btn-primary flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50 w-full sm:w-auto justify-center"
-                >
-                  {paymentLoading
-                    ? <Loader2 size={14} className="animate-spin" />
-                    : <CreditCard size={14} />
-                  }
-                  {paymentLoading ? "Loading..." : `Pay ₹${order.totalAmount}`}
-                </button>
+                <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                  <button
+                    onClick={handlePayNow}
+                    disabled={paymentLoading}
+                    className="glass-shine glass-btn-primary flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50 w-full sm:w-auto justify-center"
+                  >
+                    {paymentLoading
+                      ? <Loader2 size={14} className="animate-spin" />
+                      : <CreditCard size={14} />
+                    }
+                    {paymentLoading ? "Loading..." : `Pay ₹${order.totalAmount}`}
+                  </button>
+                  {order.razorpayPaymentLinkUrl && (
+                    <>
+                      <a
+                        href={order.razorpayPaymentLinkUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white/80 text-blue-700 border border-blue-200 hover:bg-blue-50 w-full sm:w-auto"
+                      >
+                        Open Payment Link
+                      </a>
+                      <button
+                        type="button"
+                        disabled={paymentLoading}
+                        onClick={async () => {
+                          setPaymentLoading(true);
+                          setPaymentError("");
+                          try {
+                            const res = await API.post(`/api/v1/payment/payment-link/${order._id}/sync`);
+                            const d = res.data?.data || {};
+                            if (d.paid) {
+                              setOrder(prev => ({ ...prev, paymentStatus: "paid", ...(d.order?.razorpayPaymentId ? { razorpayPaymentId: d.order.razorpayPaymentId } : {}) }));
+                            } else {
+                              setPaymentError(`Payment not completed yet (${d.linkStatus || "pending"}).`);
+                            }
+                          } catch (err) {
+                            setPaymentError(err.response?.data?.message || "Could not verify payment status.");
+                          } finally {
+                            setPaymentLoading(false);
+                          }
+                        }}
+                        className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50 w-full sm:w-auto"
+                      >
+                        Verify Link Payment
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           </Reveal>

@@ -4,6 +4,7 @@ import {
   CheckCircle, Clock, Loader2, ShoppingBag, UserCog,
   Phone, MapPin, CalendarDays, Package, IndianRupee, Trash2, Pencil, X,
   Search, SlidersHorizontal, ChevronDown, PackageSearch, Filter,
+  Link2, Copy, RefreshCw, Share2,
 } from "lucide-react";
 import API from "../api/axios";
 import { ORDER_STATUSES, STATUS_COLORS, PAYMENT_COLORS } from "./constants";
@@ -238,6 +239,35 @@ const Orders = ({ showToast }) => {
     } finally { setUpdatingPaymentId(null); }
   };
 
+  const handleGeneratePaymentLink = async (order) => {
+    setUpdatingPaymentId(order._id);
+    try {
+      const res = await API.post(`/api/v1/payment/admin/payment-link/${order._id}`);
+      const url = res.data?.data?.paymentLinkUrl || null;
+      applyOrderUpdate(order._id, { razorpayPaymentLinkUrl: url });
+      showToast("Razorpay payment link ready", "success");
+    } catch (err) {
+      showToast(err.response?.data?.message || "Failed to generate payment link", "error");
+    } finally { setUpdatingPaymentId(null); }
+  };
+
+  const handleSyncPaymentLink = async (order) => {
+    setUpdatingPaymentId(order._id);
+    try {
+      const res = await API.post(`/api/v1/payment/admin/payment-link/${order._id}/sync`);
+      const data = res.data?.data || {};
+      if (data.paymentStatus) {
+        applyOrderUpdate(order._id, {
+          paymentStatus: data.paymentStatus,
+          ...(data.order?.razorpayPaymentId ? { razorpayPaymentId: data.order.razorpayPaymentId } : {}),
+        });
+      }
+      showToast(data.paid ? "Payment confirmed as Paid!" : `Link status: ${data.linkStatus || "pending"}`, data.paid ? "success" : "error");
+    } catch (err) {
+      showToast(err.response?.data?.message || "Failed to sync payment status", "error");
+    } finally { setUpdatingPaymentId(null); }
+  };
+
   const handleCancelOrder = async (orderId) => {
     const confirmed = window.confirm("Are you sure you want to cancel this order?");
     if (!confirmed) return;
@@ -406,10 +436,77 @@ const Orders = ({ showToast }) => {
                   ${order.paymentMethod === "cod" ? "bg-green-50 text-green-600" : "bg-indigo-50 text-indigo-600"}`}>
                   {order.paymentMethod === "cod" ? "Cash on Delivery" : "Online Payment"}
                 </span>
+                {Number(order.discountAmount) > 0 && (
+                  <p className="text-xs text-green-700 font-semibold pt-0.5">
+                    Discount applied: -₹{order.discountAmount}
+                  </p>
+                )}
                 {order.razorpayPaymentId && (
                   <p className="text-[10px] text-gray-400 font-mono pt-1">{order.razorpayPaymentId}</p>
                 )}
               </div>
+
+              {order.paymentMethod === "online" &&
+                order.paymentStatus !== "paid" &&
+                order.orderStatus !== "cancelled" &&
+                Number(order.totalAmount || 0) >= 1 && (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900">
+                      <Link2 size={13} /> Razorpay Payment Link
+                    </div>
+                    {order.razorpayPaymentLinkUrl ? (
+                      <>
+                        <p className="text-xs text-blue-700 font-semibold break-all">
+                          {order.razorpayPaymentLinkUrl}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await navigator.clipboard?.writeText(order.razorpayPaymentLinkUrl).catch(() => {});
+                              showToast("Payment link copied", "success");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-50"
+                          >
+                            <Copy size={12} /> Copy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const digits = String(order.phoneNumber || "").replace(/\D/g, "").slice(-10);
+                              const num = order.orderNumber || order._id.slice(-6).toUpperCase();
+                              const msg = encodeURIComponent(
+                                `Hi ${order.customerName || ""}, please pay ₹${order.totalAmount} for your Skool Box Order #${num} using this secure Razorpay link:\n${order.razorpayPaymentLinkUrl}`
+                              );
+                              window.open(digits.length === 10 ? `https://wa.me/91${digits}?text=${msg}` : `https://wa.me/?text=${msg}`, "_blank", "noopener,noreferrer");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-green-600 text-white text-xs font-bold hover:bg-green-700"
+                          >
+                            <Share2 size={12} /> WhatsApp
+                          </button>
+                          <button
+                            type="button"
+                            disabled={updatingPaymentId === order._id}
+                            onClick={() => handleSyncPaymentLink(order)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-bold hover:bg-teal-700 disabled:opacity-50"
+                          >
+                            <RefreshCw size={12} className={updatingPaymentId === order._id ? "animate-spin" : ""} /> Verify / Sync
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={updatingPaymentId === order._id}
+                        onClick={() => handleGeneratePaymentLink(order)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {updatingPaymentId === order._id ? <Loader2 size={12} className="animate-spin" /> : <Link2 size={12} />}
+                        Generate Payment Link
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {/* Items — now with product thumbnails */}
               {order.orderItems?.length > 0 && (

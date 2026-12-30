@@ -97,7 +97,7 @@ export default function RegisterScreen({ navigation }) {
 
   useEffect(() => {
     if (user) {
-      navigation.replace('Home');
+      navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'Home' } }] });
     }
   }, [user, navigation]);
 
@@ -275,7 +275,7 @@ export default function RegisterScreen({ navigation }) {
         }
       }
 
-      navigation.replace('Home');
+      navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'Home' } }] });
     } catch (err) {
       const msg = err?.response?.data?.message || '';
       if (msg === 'Username already exists') {

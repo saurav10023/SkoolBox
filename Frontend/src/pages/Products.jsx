@@ -339,8 +339,6 @@ const Products = () => {
                   ? Math.min(...product.sizes.map(s => s.price))
                   : null;
                 const isOutOfStock = !product.sizes?.length || product.sizes.every(s => Number(s.stock) <= 0);
-                const totalStock = product.sizes?.reduce((sum, s) => sum + Number(s.stock || 0), 0) ?? null;
-                const isLowStock = !isOutOfStock && totalStock !== null && totalStock <= 5;
                 const variantTerm = getVariantTerm(product.category);
 
                 return (
@@ -378,13 +376,6 @@ const Products = () => {
                         <div className="glass-badge absolute top-2 left-2 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded-lg capitalize">
                           {product.category}
                         </div>
-
-                        {/* Low stock badge */}
-                        {isLowStock && (
-                          <div className="absolute top-2 right-2 bg-amber-500/90 backdrop-blur-sm text-white text-[10px] font-bold px-2 py-0.5 rounded-lg">
-                            Only {totalStock} left
-                          </div>
-                        )}
 
                         {!isOutOfStock && product.sizes?.length > 0 && (
                           <div className="glass-badge absolute bottom-2 right-2 flex items-center gap-1 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded-lg">

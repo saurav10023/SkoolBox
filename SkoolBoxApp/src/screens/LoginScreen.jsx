@@ -58,7 +58,7 @@ export default function LoginScreen({ navigation }) {
       }
 
       if (navigation.canGoBack()) navigation.goBack();
-      else navigation.replace('Home');
+      else navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'Home' } }] });
     } catch (err) {
       setError(getErrorMessage(err, "Couldn't log you in. Try again."));
     } finally {
@@ -87,7 +87,7 @@ export default function LoginScreen({ navigation }) {
       await login(res.data.data);
 
       if (navigation.canGoBack()) navigation.goBack();
-      else navigation.replace('Home');
+      else navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'Home' } }] });
     } catch (err) {
       const status = err?.response?.status;
       if (status === 401 || status === 409) {

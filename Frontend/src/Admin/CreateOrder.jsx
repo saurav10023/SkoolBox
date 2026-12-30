@@ -19,6 +19,8 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
   const [bundles, setBundles] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [createdOrderModal, setCreatedOrderModal] = useState(null);
+  const [activeBundle, setActiveBundle] = useState(null);
+  const [bundleSelections, setBundleSelections] = useState({});
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkFeedback, setLinkFeedback] = useState("");
 
@@ -187,31 +189,74 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
 
   const removeItem = (index) => setOrderItems(prev => prev.filter((_, i) => i !== index));
 
-  const addBundleToOrder = (bundleId) => {
+  const openBundleCustomizer = (bundleId) => {
     const bundle = bundles.find(b => b._id === bundleId);
     if (!bundle) return;
     const bundleItems = bundle.items || [];
+    if (bundleItems.length === 0) {
+      showToast("This bundle has no items", "error");
+      return;
+    }
+    const init = {};
+    bundleItems.forEach((bi, idx) => {
+      const prodId = bi.product?._id || bi.product;
+      const prod = products.find(p => p._id === prodId) || bi.product;
+      const qty = Math.max(1, Number(bi.quantity || 1));
+      const key = `${prodId || idx}-${idx}`;
+      const eligible = (prod?.sizes || []).filter((s) => {
+        const existingQty = orderItems.find(i => i.productId === prod?._id && i.size === s.size)?.quantity || 0;
+        return Number(s.stock || 0) - existingQty >= qty;
+      });
+      if (bi.size && eligible.some(s => s.size === bi.size)) {
+        init[key] = bi.size;
+      } else if (eligible.length === 1) {
+        init[key] = eligible[0].size;
+      } else {
+        init[key] = "";
+      }
+    });
+    setBundleSelections(init);
+    setActiveBundle(bundle);
+  };
+
+  const addBundleToOrder = () => {
+    if (!activeBundle) return;
+    const bundleItems = activeBundle.items || [];
     const additions = [];
     const skipped = [];
 
-    for (const bi of bundleItems) {
+    for (let idx = 0; idx < bundleItems.length; idx++) {
+      const bi = bundleItems[idx];
       const prodId = bi.product?._id || bi.product;
       const prod = products.find(p => p._id === prodId) || bi.product;
-      const sizeObj = prod?.sizes?.find(s => s.size === bi.size);
       const qty = Math.max(1, Number(bi.quantity || 1));
-      if (!prod || !sizeObj || Number(sizeObj.stock || 0) <= 0) {
-        skipped.push(`${prod?.name || "Product"} (${bi.size})`);
+      const key = `${prodId || idx}-${idx}`;
+      const eligible = (prod?.sizes || []).filter((s) => {
+        const existingQty = orderItems.find(i => i.productId === prod?._id && i.size === s.size)?.quantity || 0;
+        return Number(s.stock || 0) - existingQty >= qty;
+      });
+
+      if (!prod || eligible.length === 0) {
+        skipped.push(prod?.name || "Product");
         continue;
       }
-      const existingQty = orderItems.find(i => i.productId === prod._id && i.size === bi.size)?.quantity || 0;
-      if (Number(sizeObj.stock || 0) - existingQty < qty) {
-        skipped.push(`${prod.name} (${bi.size}) — low stock`);
+
+      const chosenSize = bundleSelections[key];
+      if (!chosenSize) {
+        showToast(`Select size/option for ${prod.name}`, "error");
+        return;
+      }
+
+      const sizeObj = prod.sizes?.find(s => s.size === chosenSize);
+      const existingQty = orderItems.find(i => i.productId === prod._id && i.size === chosenSize)?.quantity || 0;
+      if (!sizeObj || Number(sizeObj.stock || 0) - existingQty < qty) {
+        skipped.push(`${prod.name} (${chosenSize})`);
         continue;
       }
       additions.push({
         productId: prod._id,
         name: prod.name,
-        size: bi.size,
+        size: chosenSize,
         quantity: qty,
         price: Number(sizeObj.price || 0),
         maxStock: Number(sizeObj.stock || 0),
@@ -236,10 +281,13 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
       return next;
     });
 
+    const addedName = activeBundle.name;
+    setActiveBundle(null);
+    setBundleSelections({});
     if (skipped.length > 0) {
-      showToast(`Added bundle (${skipped.length} item skipped: low/no stock)`, "error");
+      showToast(`Added bundle (${skipped.length} unavailable item skipped)`, "error");
     } else {
-      showToast(`Added "${bundle.name}"`, "success");
+      showToast(`Added "${addedName}"`, "success");
     }
   };
 
@@ -585,7 +633,7 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
             <select
               value=""
               onChange={(e) => {
-                if (e.target.value) addBundleToOrder(e.target.value);
+                if (e.target.value) openBundleCustomizer(e.target.value);
               }}
               className="glass-input-wrap px-3 py-2 rounded-xl text-xs font-semibold text-blue-800 bg-transparent focus:outline-none"
             >
@@ -951,6 +999,107 @@ const CreateOrder = ({ showToast, onOrderCreated }) => {
             >
               Done
             </button>
+          </div>
+        </div>
+      )}
+
+      {activeBundle && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
+          onClick={() => {
+            setActiveBundle(null);
+            setBundleSelections({});
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card bg-white/95 rounded-3xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <div>
+                <h3 className="text-base font-extrabold text-gray-900">{activeBundle.name}</h3>
+                <p className="text-xs text-gray-500">Choose size/option for each item in this bundle</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveBundle(null);
+                  setBundleSelections({});
+                }}
+                aria-label="Close"
+                className="p-2 rounded-xl hover:bg-gray-100 text-gray-500"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3">
+              {(activeBundle.items || []).map((bi, idx) => {
+                const prodId = bi.product?._id || bi.product;
+                const prod = products.find(p => p._id === prodId) || bi.product;
+                const qty = Math.max(1, Number(bi.quantity || 1));
+                const key = `${prodId || idx}-${idx}`;
+                const selected = bundleSelections[key] || "";
+                const sizes = prod?.sizes || [];
+
+                return (
+                  <div key={key} className="rounded-2xl border border-gray-200 bg-white/80 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-gray-900">{prod?.name || "Product"}</span>
+                      <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full">
+                        Qty: {qty}
+                      </span>
+                    </div>
+                    {sizes.length === 0 ? (
+                      <p className="text-xs font-semibold text-red-600">No options configured</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {sizes.map((s) => {
+                          const existingQty = orderItems.find(i => i.productId === prod?._id && i.size === s.size)?.quantity || 0;
+                          const canPick = Number(s.stock || 0) - existingQty >= qty;
+                          const isActive = selected === s.size;
+                          return (
+                            <button
+                              key={s.size}
+                              type="button"
+                              disabled={!canPick}
+                              onClick={() => setBundleSelections(prev => ({ ...prev, [key]: s.size }))}
+                              className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                                isActive
+                                  ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                                  : canPick
+                                    ? "bg-white text-gray-800 border-gray-300 hover:border-blue-400"
+                                    : "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
+                              }`}
+                            >
+                              {s.size} · ₹{s.price}{!canPick ? " (Out)" : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="px-5 py-4 border-t border-gray-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveBundle(null);
+                  setBundleSelections({});
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 bg-gray-100 hover:bg-gray-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={addBundleToOrder}
+                className="glass-btn-primary px-5 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5"
+              >
+                <Plus size={14} /> Add Bundle to Order
+              </button>
+            </div>
           </div>
         </div>
       )}

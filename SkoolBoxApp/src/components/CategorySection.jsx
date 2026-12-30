@@ -6,6 +6,7 @@ import { useNavigation } from '@react-navigation/native';
 import { AlertCircle, ChevronRight, RefreshCw, ShoppingBag } from 'lucide-react-native';
 import Reveal from '@/components/Reveal';
 import ProductCard, { SkeletonCard } from '@/components/ProductCard';
+import { GLASS_COLORS, GLASS_SHADOW } from '@/utils/theme';
 
 const H_PADDING = 16;
 const GAP = 12;
@@ -112,21 +113,25 @@ function CategorySection({
       <Reveal>
         <View style={styles.header}>
           <View style={styles.heading}>
+            <View style={styles.collectionPill}>
+              <View style={styles.collectionDot} />
+              <Text style={styles.collectionText}>Collection</Text>
+            </View>
             <Text style={styles.title}>{title}</Text>
-            <Text style={styles.subtitle} numberOfLines={1}>
+            <Text style={styles.subtitle} numberOfLines={2}>
               {subtitle}
             </Text>
           </View>
           {!loading && hasAny && (
             <Pressable
               onPress={viewAll}
-              hitSlop={12}
+              hitSlop={10}
               accessibilityRole="button"
               accessibilityLabel={viewAllLabel}
-              style={styles.seeAll}
+              style={({ pressed }) => [styles.seeAll, pressed && styles.pressed]}
             >
               <Text style={styles.seeAllText}>See all</Text>
-              <ChevronRight size={16} color="#2563EB" />
+              <ChevronRight size={15} color={GLASS_COLORS.primary} />
             </Pressable>
           )}
         </View>
@@ -183,13 +188,42 @@ function CategorySection({
 export default memo(CategorySection);
 
 const styles = StyleSheet.create({
-  root: { paddingHorizontal: H_PADDING, paddingVertical: 16 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
-  heading: { flex: 1 },
-  title: { fontSize: 20, fontWeight: '800', color: '#111827', letterSpacing: -0.3 },
-  subtitle: { marginTop: 2, fontSize: 12, color: '#6B7280' },
-  seeAll: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  seeAllText: { color: '#2563EB', fontSize: 13, fontWeight: '700' },
+  root: {
+    paddingHorizontal: H_PADDING,
+    paddingVertical: 16,
+  },
+  header: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, marginBottom: 14 },
+  heading: { flex: 1, minWidth: 0 },
+  collectionPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: GLASS_COLORS.surface,
+    borderWidth: 1,
+    borderColor: GLASS_COLORS.border,
+    marginBottom: 6,
+  },
+  collectionDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: GLASS_COLORS.primary },
+  collectionText: { fontSize: 10.5, fontWeight: '700', color: GLASS_COLORS.primaryDeep, letterSpacing: 0.4 },
+  title: { fontSize: 22, fontWeight: '800', color: GLASS_COLORS.text, letterSpacing: -0.4 },
+  subtitle: { marginTop: 2, fontSize: 12.5, lineHeight: 17, color: GLASS_COLORS.muted },
+  seeAll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: GLASS_COLORS.surface,
+    borderWidth: 1,
+    borderColor: GLASS_COLORS.borderBlue,
+    ...GLASS_SHADOW,
+  },
+  seeAllText: { color: GLASS_COLORS.primary, fontSize: 12.5, fontWeight: '700' },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -13,7 +13,7 @@ import {
 import { AlertCircle, Minus, Plus, Search, Trash2, X } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
 import AdminSheet, { sheetStyles } from './AdminSheet';
-import { COLORS, formatAmount, titleCase } from './productUtils';
+import { COLORS, formatPriceRange, titleCase } from './productUtils';
 
 export default function BundleModal({
   bundle,
@@ -36,8 +36,8 @@ export default function BundleModal({
         return {
           productId: prod._id,
           name: prod.name,
-          sizes: prod.sizes || [],
-          size: it.size || prod.sizes?.[0]?.size || '',
+          category: prod.category || '',
+          product: prod,
           quantity: Number(it.quantity || 1),
         };
       })
@@ -58,27 +58,14 @@ export default function BundleModal({
     );
   }, [products, pickerQuery]);
 
-  const bundleTotal = useMemo(
-    () =>
-      items.reduce((sum, it) => {
-        const sizeObj = it.sizes.find(s => s.size === it.size);
-        const price = Number(sizeObj?.price || 0);
-        return sum + price * it.quantity;
-      }, 0),
-    [items],
-  );
-
   const addProduct = prod => {
-    const firstSize = prod.sizes?.[0]?.size || '';
-    if (!firstSize) {
+    if (!prod?.sizes?.length) {
       setError(`${prod.name} has no sizes/options configured.`);
       setPickerOpen(false);
       return;
     }
     setItems(prev => {
-      const existingIdx = prev.findIndex(
-        i => i.productId === prod._id && i.size === firstSize,
-      );
+      const existingIdx = prev.findIndex(i => i.productId === prod._id);
       if (existingIdx >= 0) {
         return prev.map((item, idx) =>
           idx === existingIdx ? { ...item, quantity: item.quantity + 1 } : item,
@@ -89,8 +76,8 @@ export default function BundleModal({
         {
           productId: prod._id,
           name: prod.name,
-          sizes: prod.sizes || [],
-          size: firstSize,
+          category: prod.category || '',
+          product: prod,
           quantity: 1,
         },
       ];
@@ -98,22 +85,6 @@ export default function BundleModal({
     setError('');
     setPickerOpen(false);
     setPickerQuery('');
-  };
-
-  const changeItemSize = (index, nextSize) => {
-    setItems(prev => {
-      const target = prev[index];
-      if (!target) return prev;
-      const duplicate = prev.some(
-        (it, i) => i !== index && it.productId === target.productId && it.size === nextSize,
-      );
-      if (duplicate) {
-        setError(`"${target.name} (${nextSize})" is already in this bundle.`);
-        return prev;
-      }
-      setError('');
-      return prev.map((it, i) => (i === index ? { ...it, size: nextSize } : it));
-    });
   };
 
   const changeQty = (index, delta) => {
@@ -146,7 +117,6 @@ export default function BundleModal({
         description: description.trim(),
         items: items.map(it => ({
           product: it.productId,
-          size: it.size,
           quantity: it.quantity,
         })),
       };
@@ -167,7 +137,7 @@ export default function BundleModal({
   return (
     <AdminSheet
       title={isEdit ? 'Edit bundle' : 'Create bundle'}
-      subtitle="Admin-only product kit for quick order creation"
+      subtitle="Sizes/options are chosen later when creating an order"
       onClose={onClose}
       footer={
         <View style={styles.footer}>
@@ -241,71 +211,48 @@ export default function BundleModal({
         </View>
       ) : (
         <View style={styles.listGap}>
-          {items.map((it, idx) => {
-            const sizeObj = it.sizes.find(s => s.size === it.size);
-            const price = Number(sizeObj?.price || 0);
-            return (
-              <View key={`${it.productId}-${it.size}-${idx}`} style={styles.itemCard}>
-                <View style={styles.itemTop}>
+          {items.map((it, idx) => (
+            <View key={it.productId} style={styles.itemCard}>
+              <View style={styles.itemTop}>
+                <View style={styles.flex1}>
                   <Text style={styles.itemName} numberOfLines={2}>
                     {it.name}
                   </Text>
+                  <Text style={styles.itemMeta}>
+                    {titleCase(it.category)} · {formatPriceRange(it.product)}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => removeItem(idx)}
+                  hitSlop={10}
+                  accessibilityLabel={`Remove ${it.name}`}
+                >
+                  <Trash2 size={16} color={COLORS.danger} />
+                </Pressable>
+              </View>
+
+              <View style={styles.itemBottom}>
+                <Text style={styles.sizeHint}>Size/option chosen at order time</Text>
+                <View style={styles.stepper}>
                   <Pressable
-                    onPress={() => removeItem(idx)}
-                    hitSlop={10}
-                    accessibilityLabel={`Remove ${it.name}`}
+                    onPress={() => changeQty(idx, -1)}
+                    style={styles.stepBtn}
+                    accessibilityLabel="Decrease quantity"
                   >
-                    <Trash2 size={16} color={COLORS.danger} />
+                    <Minus size={14} color={COLORS.body} />
+                  </Pressable>
+                  <Text style={styles.qtyVal}>{it.quantity}</Text>
+                  <Pressable
+                    onPress={() => changeQty(idx, 1)}
+                    style={styles.stepBtn}
+                    accessibilityLabel="Increase quantity"
+                  >
+                    <Plus size={14} color={COLORS.body} />
                   </Pressable>
                 </View>
-
-                <View style={styles.sizesWrap}>
-                  {it.sizes.map(s => {
-                    const active = s.size === it.size;
-                    return (
-                      <Pressable
-                        key={s.size}
-                        onPress={() => changeItemSize(idx, s.size)}
-                        style={[styles.sizePill, active && styles.sizePillActive]}
-                      >
-                        <Text style={[styles.sizePillText, active && styles.sizePillTextActive]}>
-                          {s.size} · ₹{s.price} (Stock: {s.stock})
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.itemBottom}>
-                  <View style={styles.stepper}>
-                    <Pressable
-                      onPress={() => changeQty(idx, -1)}
-                      style={styles.stepBtn}
-                      accessibilityLabel="Decrease quantity"
-                    >
-                      <Minus size={14} color={COLORS.body} />
-                    </Pressable>
-                    <Text style={styles.qtyVal}>{it.quantity}</Text>
-                    <Pressable
-                      onPress={() => changeQty(idx, 1)}
-                      style={styles.stepBtn}
-                      accessibilityLabel="Increase quantity"
-                    >
-                      <Plus size={14} color={COLORS.body} />
-                    </Pressable>
-                  </View>
-                  <Text style={styles.lineTotal}>{formatAmount(price * it.quantity)}</Text>
-                </View>
               </View>
-            );
-          })}
-        </View>
-      )}
-
-      {items.length > 0 && (
-        <View style={styles.totalRow}>
-          <Text style={styles.totalLabel}>Estimated bundle total</Text>
-          <Text style={styles.totalVal}>{formatAmount(bundleTotal)}</Text>
+            </View>
+          ))}
         </View>
       )}
 
@@ -360,6 +307,7 @@ export default function BundleModal({
 }
 
 const styles = StyleSheet.create({
+  flex1: { flex: 1 },
   label: { fontSize: 12, fontWeight: '700', color: COLORS.body, marginBottom: 6 },
   input: {
     minHeight: 44,
@@ -408,26 +356,19 @@ const styles = StyleSheet.create({
   },
   itemTop: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 8,
   },
-  itemName: { flex: 1, fontSize: 13, fontWeight: '700', color: COLORS.text },
-  sizesWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  sizePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: COLORS.chip,
-  },
-  sizePillActive: { backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.primary },
-  sizePillText: { fontSize: 11, fontWeight: '600', color: COLORS.body },
-  sizePillTextActive: { color: COLORS.primary, fontWeight: '700' },
+  itemName: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  itemMeta: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
   itemBottom: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
+  sizeHint: { fontSize: 11, color: COLORS.primary, fontWeight: '600', flex: 1 },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -441,17 +382,6 @@ const styles = StyleSheet.create({
   },
   stepBtn: { padding: 4 },
   qtyVal: { fontSize: 13, fontWeight: '700', color: COLORS.text, minWidth: 18, textAlign: 'center' },
-  lineTotal: { fontSize: 14, fontWeight: '800', color: COLORS.text },
-  totalRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: COLORS.primarySoft,
-  },
-  totalLabel: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
-  totalVal: { fontSize: 16, fontWeight: '800', color: COLORS.primary },
   footer: { width: '100%', gap: 10 },
   footerButtons: { flexDirection: 'row', gap: 10 },
   formError: {

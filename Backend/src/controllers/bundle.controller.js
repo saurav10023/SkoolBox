@@ -21,16 +21,13 @@ const validateAndNormalizeBundleItems = async (rawItems) => {
     if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
       throw new ApiError(400, "Each bundle item must reference a valid product");
     }
-    if (!size) {
-      throw new ApiError(400, "Each bundle item must specify a size or option");
-    }
     if (!Number.isInteger(quantity) || quantity < 1) {
       throw new ApiError(400, "Each bundle item quantity must be a positive integer");
     }
 
-    const dedupeKey = `${productId}:${size}`;
+    const dedupeKey = size ? `${productId}:${size}` : String(productId);
     if (seenKeys.has(dedupeKey)) {
-      throw new ApiError(400, `Duplicate item (${size}) in bundle`);
+      throw new ApiError(400, "Duplicate product in bundle");
     }
     seenKeys.add(dedupeKey);
 
@@ -39,9 +36,11 @@ const validateAndNormalizeBundleItems = async (rawItems) => {
       throw new ApiError(404, `Product not found: ${productId}`);
     }
 
-    const sizeExists = product.sizes?.some((s) => s.size === size);
-    if (!sizeExists) {
-      throw new ApiError(400, `"${size}" is not a valid option for ${product.name}`);
+    if (size) {
+      const sizeExists = product.sizes?.some((s) => s.size === size);
+      if (!sizeExists) {
+        throw new ApiError(400, `"${size}" is not a valid option for ${product.name}`);
+      }
     }
 
     normalized.push({ product: product._id, size, quantity });

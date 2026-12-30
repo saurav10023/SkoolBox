@@ -600,8 +600,17 @@ function Navbar({ navigation, route }) {
 export default memo(Navbar);
 
 const styles = StyleSheet.create({
-  wrap: { backgroundColor: '#FFFFFF' },
-  scrollDivider: { height: StyleSheet.hairlineWidth * 2, backgroundColor: '#E2E8F0' },
+  wrap: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(219, 234, 254, 0.9)',
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  scrollDivider: { height: StyleSheet.hairlineWidth * 2, backgroundColor: '#BFDBFE' },
   bar: {
     height: NAVBAR_HEIGHT,
     flexDirection: 'row',

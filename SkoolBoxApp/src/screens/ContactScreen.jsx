@@ -323,7 +323,7 @@ export default function ContactScreen() {
                 <Text style={styles.shortcutText}>Browse Products</Text>
               </Pressable>
               <Pressable
-                onPress={() => navigation.navigate('Profile')}
+                onPress={() => navigation.navigate('Orders')}
                 style={({ pressed }) => [styles.shortcutCard, pressed && styles.pressed]}
               >
                 <Package size={16} color={BLUE} />

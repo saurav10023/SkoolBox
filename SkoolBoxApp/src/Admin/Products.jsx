@@ -34,7 +34,7 @@ import ProductCard from './ProductCard';
 import ProductDetailSheet from './ProductDetailSheet';
 import ProductModal from './ProductModal';
 import StockModal from './StockModal';
-import { COLORS, formatAmount, getCategory, getMinPrice, getStockStatus, titleCase } from './productUtils';
+import { COLORS, getCategory, getMinPrice, getStockStatus, titleCase } from './productUtils';
 
 const GAP = 10;
 const MIN_CARD_WIDTH = 330;
@@ -298,13 +298,6 @@ export default function Products({ showToast, onStatsChange }) {
           ) : (
             bundles.map(b => {
               const bundleItems = b.items || [];
-              const total = bundleItems.reduce((sum, it) => {
-                const prod = it.product;
-                const price = Number(
-                  prod?.sizes?.find(s => s.size === it.size)?.price || 0,
-                );
-                return sum + price * Number(it.quantity || 1);
-              }, 0);
               return (
                 <View key={b._id} style={styles.bundleCard}>
                   <View style={styles.bundleHead}>
@@ -314,13 +307,13 @@ export default function Products({ showToast, onStatsChange }) {
                         <Text style={styles.bundleDesc}>{b.description}</Text>
                       )}
                     </View>
-                    <Text style={styles.bundleTotal}>{formatAmount(total)}</Text>
+                    <Text style={styles.bundleTotal}>{bundleItems.length} items</Text>
                   </View>
 
                   <View style={styles.bundleItemsList}>
                     {bundleItems.map((it, idx) => (
-                      <Text key={`${it.product?._id || idx}-${it.size}`} style={styles.bundleItemLine}>
-                        • {it.product?.name || 'Product'} ({it.size}) × {it.quantity}
+                      <Text key={`${it.product?._id || idx}-${idx}`} style={styles.bundleItemLine}>
+                        • {it.product?.name || 'Product'} × {it.quantity}
                       </Text>
                     ))}
                   </View>

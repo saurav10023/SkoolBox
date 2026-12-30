@@ -1,13 +1,13 @@
 // src/admin/Orders.jsx
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Image, KeyboardAvoidingView, Modal, Pressable,
-  ScrollView, Text, TextInput, useWindowDimensions, View,
+  ActivityIndicator, Image, KeyboardAvoidingView, Linking, Modal, Pressable,
+  ScrollView, Share, Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AlertCircle, ChevronDown, MapPin, Package, PackageSearch, Pencil, Phone,
-  Search, ShoppingBag, SlidersHorizontal, Trash2, UserCog, X,
+  AlertCircle, ChevronDown, Link2, MapPin, Package, PackageSearch, Pencil, Phone,
+  RefreshCw, Search, Share2, ShoppingBag, SlidersHorizontal, Trash2, UserCog, X,
 } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
 import Pulse from '@/components/Pulse';
@@ -190,6 +190,42 @@ export default function Orders({ showToast, onStatsChange }) {
       () => applyUpdate(o, { paymentStatus, ...(paymentStatus === 'failed' && { orderStatus: 'cancelled' }) }),
       'Payment status updated', 'Failed to update payment status');
 
+  const generatePaymentLink = async o => {
+    setBusy(b => ({ ...b, payment: o._id }));
+    try {
+      const res = await API.post(`/api/v1/payment/admin/payment-link/${o._id}`);
+      const linkUrl = res.data?.data?.paymentLinkUrl || null;
+      applyUpdate(o, { razorpayPaymentLinkUrl: linkUrl });
+      showToast('Razorpay payment link ready', 'success');
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to generate payment link'), 'error');
+    } finally {
+      setBusy(b => ({ ...b, payment: null }));
+    }
+  };
+
+  const syncPaymentLink = async o => {
+    setBusy(b => ({ ...b, payment: o._id }));
+    try {
+      const res = await API.post(`/api/v1/payment/admin/payment-link/${o._id}/sync`);
+      const data = res.data?.data || {};
+      if (data.paymentStatus) {
+        applyUpdate(o, {
+          paymentStatus: data.paymentStatus,
+          ...(data.order?.razorpayPaymentId ? { razorpayPaymentId: data.order.razorpayPaymentId } : {}),
+        });
+      }
+      showToast(
+        data.paid ? 'Payment confirmed as Paid!' : `Link status: ${data.linkStatus || 'pending'}`,
+        data.paid ? 'success' : 'error',
+      );
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to sync payment status'), 'error');
+    } finally {
+      setBusy(b => ({ ...b, payment: null }));
+    }
+  };
+
   const cancelOrder = o =>
     run(o, 'status', () => API.patch(`${url(o)}/cancel`),
       () => applyUpdate(o, {
@@ -285,8 +321,82 @@ export default function Orders({ showToast, onStatsChange }) {
                   {order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Online payment'}
                 </Text>
               </View>
+              {Number(order.discountAmount) > 0 && (
+                <Text style={styles.discountText}>Discount: -₹{order.discountAmount}</Text>
+              )}
               {!!order.razorpayPaymentId && <Text style={styles.monoId} selectable>{order.razorpayPaymentId}</Text>}
             </View>
+
+            {order.paymentMethod === 'online' &&
+              order.paymentStatus !== 'paid' &&
+              order.orderStatus !== 'cancelled' &&
+              Number(order.totalAmount || 0) >= 1 && (
+                <View style={styles.payLinkBox}>
+                  <View style={styles.payLinkTitleRow}>
+                    <Link2 size={13} color="#1E3A8A" />
+                    <Text style={styles.payLinkTitle}>Razorpay Payment Link</Text>
+                  </View>
+                  {order.razorpayPaymentLinkUrl ? (
+                    <>
+                      <Text style={styles.payLinkUrl} selectable numberOfLines={2}>
+                        {order.razorpayPaymentLinkUrl}
+                      </Text>
+                      <View style={styles.payLinkBtnRow}>
+                        <Pressable
+                          onPress={() =>
+                            Share.share({
+                              title: `Pay Order #${numberOf(order)}`,
+                              message: `Please pay ₹${order.totalAmount} for Skool Box Order #${numberOf(order)}:\n${order.razorpayPaymentLinkUrl}`,
+                            }).catch(() => {})
+                          }
+                          style={styles.payLinkShareBtn}
+                        >
+                          <Share2 size={12} color="#1D4ED8" />
+                          <Text style={styles.payLinkShareText}>Share</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            const digits = String(order.phoneNumber || '').replace(/\D/g, '').slice(-10);
+                            const msg = encodeURIComponent(
+                              `Hi ${order.customerName || ''}, please pay ₹${order.totalAmount} for Skool Box Order #${numberOf(order)}:\n${order.razorpayPaymentLinkUrl}`,
+                            );
+                            const wa = digits.length === 10 ? `https://wa.me/91${digits}?text=${msg}` : `https://wa.me/?text=${msg}`;
+                            Linking.openURL(wa).catch(() => {});
+                          }}
+                          style={styles.payLinkWaBtn}
+                        >
+                          <Text style={styles.payLinkWaText}>WhatsApp</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => syncPaymentLink(order)}
+                          disabled={busy.payment === id}
+                          style={styles.payLinkSyncBtn}
+                        >
+                          <RefreshCw size={12} color="#0F766E" />
+                          <Text style={styles.payLinkSyncText}>
+                            {busy.payment === id ? 'Checking...' : 'Sync'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  ) : (
+                    <Pressable
+                      onPress={() => generatePaymentLink(order)}
+                      disabled={busy.payment === id}
+                      style={styles.payLinkGenBtn}
+                    >
+                      {busy.payment === id ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Link2 size={13} color="#FFFFFF" />
+                      )}
+                      <Text style={styles.payLinkGenText}>
+                        {busy.payment === id ? 'Generating...' : 'Generate Payment Link'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
 
             {!!order.orderItems?.length && (
               <View style={styles.itemsChips}>

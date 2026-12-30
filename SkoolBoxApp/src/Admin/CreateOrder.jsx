@@ -59,6 +59,8 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [bundlePickerOpen, setBundlePickerOpen] = useState(false);
+  const [activeBundle, setActiveBundle] = useState(null);
+  const [bundleSelections, setBundleSelections] = useState({});
 
   const [selectedUser, setSelectedUser] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -354,8 +356,44 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
 
   const removeItem = index => setOrderItems(prev => prev.filter((_, i) => i !== index));
 
-  const addBundleToOrder = bundle => {
+  const closeBundlePicker = () => {
+    setBundlePickerOpen(false);
+    setActiveBundle(null);
+    setBundleSelections({});
+  };
+
+  const openBundleCustomizer = bundle => {
     const bundleItems = bundle?.items || [];
+    if (bundleItems.length === 0) {
+      showToast('This bundle has no items', 'error');
+      return;
+    }
+    const init = {};
+    bundleItems.forEach((bi, idx) => {
+      const prodId = bi.product?._id || bi.product;
+      const prod = products.find(p => p._id === prodId) || bi.product;
+      const qty = Math.max(1, Number(bi.quantity || 1));
+      const key = `${prodId || idx}-${idx}`;
+      const eligible = (prod?.sizes || []).filter(s => {
+        const existingQty =
+          orderItems.find(i => i.productId === prod?._id && i.size === s.size)?.quantity || 0;
+        return Number(s.stock || 0) - existingQty >= qty;
+      });
+      if (bi.size && eligible.some(s => s.size === bi.size)) {
+        init[key] = bi.size;
+      } else if (eligible.length === 1) {
+        init[key] = eligible[0].size;
+      } else {
+        init[key] = '';
+      }
+    });
+    setBundleSelections(init);
+    setActiveBundle(bundle);
+  };
+
+  const addBundleToOrder = () => {
+    if (!activeBundle) return;
+    const bundleItems = activeBundle.items || [];
     if (bundleItems.length === 0) {
       showToast('This bundle has no items', 'error');
       return;
@@ -364,26 +402,42 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
     const additions = [];
     const skipped = [];
 
-    for (const bi of bundleItems) {
+    for (let idx = 0; idx < bundleItems.length; idx++) {
+      const bi = bundleItems[idx];
       const prodId = bi.product?._id || bi.product;
       const prod = products.find(p => p._id === prodId) || bi.product;
-      const sizeObj = prod?.sizes?.find(s => s.size === bi.size);
       const qty = Math.max(1, Number(bi.quantity || 1));
-      if (!prod || !sizeObj || Number(sizeObj.stock || 0) <= 0) {
-        skipped.push(`${prod?.name || 'Product'} (${bi.size})`);
+      const key = `${prodId || idx}-${idx}`;
+      const eligible = (prod?.sizes || []).filter(s => {
+        const existingQty =
+          orderItems.find(i => i.productId === prod?._id && i.size === s.size)?.quantity || 0;
+        return Number(s.stock || 0) - existingQty >= qty;
+      });
+
+      if (!prod || eligible.length === 0) {
+        skipped.push(prod?.name || 'Product');
         continue;
       }
+
+      const chosenSize = bundleSelections[key];
+      if (!chosenSize) {
+        showToast(`Select size/option for ${prod.name}`, 'error');
+        return;
+      }
+
+      const sizeObj = prod.sizes?.find(s => s.size === chosenSize);
       const existingQty =
-        orderItems.find(i => i.productId === prod._id && i.size === bi.size)?.quantity || 0;
-      const available = Number(sizeObj.stock || 0) - existingQty;
-      if (available < qty) {
-        skipped.push(`${prod.name} (${bi.size}) — low stock`);
+        orderItems.find(i => i.productId === prod._id && i.size === chosenSize)?.quantity || 0;
+      const available = Number(sizeObj?.stock || 0) - existingQty;
+      if (!sizeObj || available < qty) {
+        skipped.push(`${prod.name} (${chosenSize})`);
         continue;
       }
+
       additions.push({
         productId: prod._id,
         name: prod.name,
-        size: bi.size,
+        size: chosenSize,
         quantity: qty,
         price: Number(sizeObj.price || 0),
         maxStock: Number(sizeObj.stock || 0),
@@ -413,11 +467,11 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
       return next;
     });
 
-    setBundlePickerOpen(false);
+    closeBundlePicker();
     if (skipped.length > 0) {
-      showToast(`Added bundle (${skipped.length} item skipped: low/no stock)`, 'error');
+      showToast(`Added bundle (${skipped.length} unavailable item skipped)`, 'error');
     } else {
-      showToast(`Added "${bundle.name}"`, 'success');
+      showToast(`Added "${activeBundle.name}"`, 'success');
     }
   };
 
@@ -1121,13 +1175,15 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
         transparent
         animationType="slide"
         statusBarTranslucent
-        onRequestClose={() => setBundlePickerOpen(false)}
+        onRequestClose={closeBundlePicker}
       >
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { marginTop: insets.top + 16 }]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select bundle</Text>
-              <Pressable onPress={() => setBundlePickerOpen(false)} hitSlop={14} accessibilityLabel="Close">
+              <Text style={styles.modalTitle}>
+                {activeBundle ? activeBundle.name : 'Select bundle'}
+              </Text>
+              <Pressable onPress={closeBundlePicker} hitSlop={14} accessibilityLabel="Close">
                 <X size={18} color="#6B7280" />
               </Pressable>
             </View>
@@ -1138,30 +1194,100 @@ export default function CreateOrder({ showToast, onOrderCreated, onStatsChange }
                 { paddingBottom: Math.max(insets.bottom, 16) + 12 },
               ]}
             >
-              {bundles.map(b => {
-                const bundleTotal = (b.items || []).reduce((sum, it) => {
-                  const p = it.product;
-                  const price = Number(p?.sizes?.find(s => s.size === it.size)?.price || 0);
-                  return sum + price * Number(it.quantity || 1);
-                }, 0);
-                return (
+              {!activeBundle ? (
+                bundles.map(b => (
                   <Pressable
                     key={b._id}
-                    onPress={() => addBundleToOrder(b)}
+                    onPress={() => openBundleCustomizer(b)}
                     style={styles.bundleOptionCard}
                   >
                     <View style={styles.bundleOptionHead}>
                       <Text style={styles.bundleOptionName}>{b.name}</Text>
-                      <Text style={styles.bundleOptionPrice}>₹{bundleTotal}</Text>
+                      <Text style={styles.bundleOptionPrice}>
+                        {(b.items || []).length} {(b.items || []).length === 1 ? 'item' : 'items'}
+                      </Text>
                     </View>
                     {(b.items || []).map((it, idx) => (
-                      <Text key={`${it.product?._id || idx}-${it.size}`} style={styles.bundleOptionItem}>
-                        • {it.product?.name || 'Product'} ({it.size}) × {it.quantity}
+                      <Text key={`${it.product?._id || idx}-${idx}`} style={styles.bundleOptionItem}>
+                        • {it.product?.name || 'Product'} × {it.quantity}
                       </Text>
                     ))}
                   </Pressable>
-                );
-              })}
+                ))
+              ) : (
+                <>
+                  <Pressable
+                    onPress={() => setActiveBundle(null)}
+                    style={styles.bundleBackBtn}
+                  >
+                    <Text style={styles.bundleBackText}>← Back to bundles</Text>
+                  </Pressable>
+                  <Text style={styles.bundleHintText}>
+                    Choose size/option for each item in this bundle:
+                  </Text>
+                  {(activeBundle.items || []).map((bi, idx) => {
+                    const prodId = bi.product?._id || bi.product;
+                    const prod = products.find(p => p._id === prodId) || bi.product;
+                    const qty = Math.max(1, Number(bi.quantity || 1));
+                    const key = `${prodId || idx}-${idx}`;
+                    const selected = bundleSelections[key] || '';
+                    const sizes = prod?.sizes || [];
+
+                    return (
+                      <View key={key} style={styles.bundleCustomCard}>
+                        <View style={styles.bundleOptionHead}>
+                          <Text style={styles.bundleOptionName}>{prod?.name || 'Product'}</Text>
+                          <Text style={styles.bundleQtyBadge}>Qty: {qty}</Text>
+                        </View>
+                        {sizes.length === 0 ? (
+                          <Text style={styles.stockWarning}>No options configured</Text>
+                        ) : (
+                          <View style={styles.pillsRow}>
+                            {sizes.map(s => {
+                              const existingQty =
+                                orderItems.find(
+                                  i => i.productId === prod?._id && i.size === s.size,
+                                )?.quantity || 0;
+                              const available = Number(s.stock || 0) - existingQty;
+                              const canPick = available >= qty;
+                              const isActive = selected === s.size;
+                              return (
+                                <Pressable
+                                  key={s.size}
+                                  disabled={!canPick}
+                                  onPress={() =>
+                                    setBundleSelections(prev => ({ ...prev, [key]: s.size }))
+                                  }
+                                  style={[
+                                    styles.pillOpt,
+                                    isActive && styles.pillOptActive,
+                                    !canPick && styles.pillOptDisabled,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.pillOptText,
+                                      isActive && styles.pillOptTextActive,
+                                      !canPick && styles.pillOptTextDisabled,
+                                    ]}
+                                  >
+                                    {s.size} · ₹{s.price}
+                                    {!canPick ? ' (Out)' : ''}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                  <Pressable onPress={addBundleToOrder} style={styles.addBtn}>
+                    <Plus size={16} color="#FFFFFF" />
+                    <Text style={styles.addBtnText}>Add Bundle to Order</Text>
+                  </Pressable>
+                </>
+              )}
             </ScrollView>
           </View>
         </View>
@@ -1353,8 +1479,15 @@ const styles = StyleSheet.create({
   pillsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   pillOpt: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D1D5DB' },
   pillOptActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  pillOptDisabled: { backgroundColor: '#F3F4F6', borderColor: '#E5E7EB', opacity: 0.6 },
   pillOptText: { fontSize: 12, fontWeight: '600', color: '#374151' },
   pillOptTextActive: { color: '#FFFFFF' },
+  pillOptTextDisabled: { color: '#9CA3AF' },
+  bundleBackBtn: { alignSelf: 'flex-start', paddingVertical: 4, paddingHorizontal: 2 },
+  bundleBackText: { fontSize: 12, fontWeight: '700', color: '#2563EB' },
+  bundleHintText: { fontSize: 12, color: '#6B7280', marginBottom: 4 },
+  bundleCustomCard: { padding: 12, borderRadius: 14, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', gap: 8 },
+  bundleQtyBadge: { fontSize: 12, fontWeight: '700', color: '#1D4ED8', backgroundColor: '#EFF6FF', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
 
   qtyAddRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 4 },

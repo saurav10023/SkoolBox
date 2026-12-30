@@ -141,7 +141,7 @@ export default function CartScreen() {
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Pressable
-                onPress={() => navigation.goBack()}
+                onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home'))}
                 accessibilityRole="button"
                 accessibilityLabel="Go back"
                 hitSlop={8}

@@ -35,7 +35,7 @@ const FULL_LINKS = [
   { label: 'Bags', section: 'bags', Icon: Backpack },
   { label: 'Stationery', section: 'stationery', Icon: PenLine },
   { label: 'Cart', screen: 'Cart', Icon: ShoppingCart },
-  { label: 'My orders', screen: 'Profile', Icon: Package },
+  { label: 'My orders', screen: 'Orders', Icon: Package },
   { label: 'Contact', screen: 'Contact', Icon: Phone },
 ];
 
@@ -43,7 +43,7 @@ const COMPACT_LINKS = [
   { label: 'Home', screen: 'Home', Icon: Home },
   { label: 'Catalog', screen: 'Catalog', Icon: LayoutGrid },
   { label: 'Cart', screen: 'Cart', Icon: ShoppingCart },
-  { label: 'Orders', screen: 'Profile', Icon: Package },
+  { label: 'Orders', screen: 'Orders', Icon: Package },
   { label: 'Contact', screen: 'Contact', Icon: Phone },
 ];
 
@@ -207,27 +207,33 @@ export default memo(Footer);
 
 const styles = StyleSheet.create({
   root: {
-    marginTop: 16,
+    marginTop: 18,
     paddingTop: 24,
     paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderTopWidth: 1,
-    borderTopColor: '#EEF2F7',
+    borderTopColor: 'rgba(219, 234, 254, 0.9)',
   },
   content: { width: '100%', maxWidth: 560, alignSelf: 'center', gap: 16 },
   pressed: { opacity: 0.6 },
-  muted: { fontSize: 12, color: '#6B7280' },
+  muted: { fontSize: 12, color: '#64748B' },
 
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   logo: { width: 40, height: 40, borderRadius: 12 },
-  brandName: { fontSize: 17, fontWeight: '800', color: '#111827', letterSpacing: -0.3 },
+  brandName: { fontSize: 17, fontWeight: '800', color: '#0F172A', letterSpacing: -0.3 },
   status: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   statusOpen: { backgroundColor: '#F0FDF4' },
   statusClosed: { backgroundColor: '#FEF2F2' },
   statusText: { fontSize: 11, fontWeight: '700' },
 
-  card: { borderRadius: 16, backgroundColor: '#F8FAFC', paddingHorizontal: 14 },
+  card: {
+    borderRadius: 18,
+    backgroundColor: 'rgba(244, 247, 252, 0.9)',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 14,
+  },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50 },
   divider: { borderBottomWidth: 1, borderBottomColor: '#EEF2F7' },
   rowText: { flex: 1, fontSize: 14, fontWeight: '500', color: '#111827' },

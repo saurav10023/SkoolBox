@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -293,7 +294,7 @@ export default function OrderDetailScreen() {
     try {
       await API.delete(`/api/v1/orders/${id}`);
       if (user?.role === 'admin') refreshAdminBadges();
-      navigation.navigate('Profile', { orderDeleted: true });
+      navigation.navigate('Orders', { orderDeleted: true });
     } catch (err) {
       setDeleteError(getErrorMessage(err, "Couldn't delete this order."));
       setShowConfirmDelete(false);
@@ -410,7 +411,8 @@ export default function OrderDetailScreen() {
   const canPay =
     order?.paymentMethod === 'online' &&
     order?.paymentStatus === 'pending' &&
-    order?.orderStatus === 'placed';
+    order?.orderStatus !== 'cancelled' &&
+    Number(order?.totalAmount || 0) >= 1;
   const canDelete =
     !!order &&
     ['delivered', 'cancelled'].includes(order.orderStatus) &&
@@ -443,11 +445,11 @@ export default function OrderDetailScreen() {
           </View>
           <Text style={styles.emptyTitle}>{error || 'Order not found'}</Text>
           <Pressable
-            onPress={() => navigation.navigate('Profile')}
+            onPress={() => navigation.navigate('Orders')}
             accessibilityRole="button"
             style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
           >
-            <Text style={styles.primaryBtnText}>Back to profile</Text>
+            <Text style={styles.primaryBtnText}>Back to orders</Text>
           </Pressable>
         </View>
       </View>
@@ -476,9 +478,9 @@ export default function OrderDetailScreen() {
           <View style={styles.topRow}>
             <Text style={styles.title}>Order details</Text>
             <Pressable
-              onPress={() => navigation.navigate('Profile')}
+              onPress={() => navigation.navigate('Orders')}
               accessibilityRole="button"
-              accessibilityLabel="View all orders in profile"
+              accessibilityLabel="View all orders"
               style={({ pressed }) => [styles.allOrdersPill, pressed && styles.pressed]}
             >
               <Text style={styles.allOrdersText}>All orders</Text>
@@ -689,6 +691,12 @@ export default function OrderDetailScreen() {
                     </Text>
                   </View>
                 )}
+                {Number(order.discountAmount) > 0 && (
+                  <View style={styles.payRow}>
+                    <Text style={styles.payLabel}>Discount</Text>
+                    <Text style={styles.payMethod}>-₹{order.discountAmount}</Text>
+                  </View>
+                )}
                 <View style={[styles.payRow, styles.payTotalBorder]}>
                   <Text style={styles.payTotalLabel}>Total</Text>
                   <Text style={styles.payTotalVal}>₹{order.totalAmount}</Text>
@@ -727,6 +735,45 @@ export default function OrderDetailScreen() {
                       {paymentLoading ? 'Opening payment…' : `Pay ₹${order.totalAmount}`}
                     </Text>
                   </Pressable>
+                  {!!order.razorpayPaymentLinkUrl && (
+                    <View style={styles.payRows}>
+                      <Pressable
+                        onPress={() => Linking.openURL(order.razorpayPaymentLinkUrl).catch(() => {})}
+                        style={styles.secondaryBtnFull}
+                      >
+                        <Text style={styles.secondaryBtnText}>Open Razorpay Payment Link</Text>
+                      </Pressable>
+                      <Pressable
+                        disabled={paymentLoading}
+                        onPress={async () => {
+                          setPaymentLoading(true);
+                          setPaymentError('');
+                          try {
+                            const res = await API.post(`/api/v1/payment/payment-link/${order._id}/sync`);
+                            const d = res.data?.data || {};
+                            if (d.paid) {
+                              setOrder(prev => ({
+                                ...prev,
+                                paymentStatus: 'paid',
+                                ...(d.order?.razorpayPaymentId ? { razorpayPaymentId: d.order.razorpayPaymentId } : {}),
+                              }));
+                              setPaymentSuccess('Payment verified! Your order is confirmed.');
+                              queryClient.invalidateQueries({ queryKey: ['products'] });
+                            } else {
+                              setPaymentError(`Payment not completed yet (${d.linkStatus || 'pending'}).`);
+                            }
+                          } catch (err) {
+                            setPaymentError(getErrorMessage(err, 'Could not verify payment status.'));
+                          } finally {
+                            setPaymentLoading(false);
+                          }
+                        }}
+                        style={styles.secondaryBtnFull}
+                      >
+                        <Text style={styles.secondaryBtnText}>Already Paid? Verify Payment</Text>
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
               </View>
             </Reveal>

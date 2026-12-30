@@ -3,8 +3,13 @@ import { createPortal } from "react-dom";
 import { Loader2, Minus, Plus, Search, Trash2, X } from "lucide-react";
 import API from "../api/axios";
 
-const money = (n) => `₹${n.toLocaleString("en-IN")}`;
-const priceOf = (it) => Number(it.sizes.find((s) => s.size === it.size)?.price || 0);
+const priceRangeText = (prod) => {
+  const prices = (prod?.sizes || []).map((s) => Number(s.price || 0)).filter((n) => n > 0);
+  if (!prices.length) return "No options";
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  return min === max ? `₹${min.toLocaleString("en-IN")}` : `₹${min.toLocaleString("en-IN")} – ₹${max.toLocaleString("en-IN")}`;
+};
 
 // text-base on phones stops iOS from zooming into the field
 const field =
@@ -12,11 +17,11 @@ const field =
 const iconBtn =
   "h-10 w-10 shrink-0 flex items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 
-const toItem = (prod, size, quantity = 1) => ({
+const toItem = (prod, quantity = 1) => ({
   productId: prod._id,
   name: prod.name,
+  category: prod.category,
   sizes: prod.sizes || [],
-  size,
   quantity,
 });
 
@@ -24,16 +29,20 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
   const isEdit = Boolean(bundle?._id);
   const [name, setName] = useState(bundle?.name || "");
   const [description, setDescription] = useState(bundle?.description || "");
-  const [items, setItems] = useState(() =>
-    (bundle?.items || []).flatMap((it) => {
+  const [items, setItems] = useState(() => {
+    const merged = new Map();
+    for (const it of bundle?.items || []) {
       const prod =
         typeof it.product === "object" && it.product !== null
           ? it.product
           : products.find((p) => p._id === it.product);
-      if (!prod) return [];
-      return [toItem(prod, it.size || prod.sizes?.[0]?.size || "", Number(it.quantity || 1))];
-    }),
-  );
+      if (!prod) continue;
+      const qty = Math.max(1, Number(it.quantity || 1));
+      const prev = merged.get(prod._id);
+      merged.set(prod._id, toItem(prod, prev ? prev.quantity + qty : qty));
+    }
+    return Array.from(merged.values());
+  });
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState(isEdit ? "items" : "products"); // phones and tablets only
@@ -60,35 +69,25 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
     );
   }, [products, query]);
 
-  const total = items.reduce((sum, it) => sum + priceOf(it) * it.quantity, 0);
+  const totalUnits = items.reduce((sum, it) => sum + it.quantity, 0);
 
   const addProduct = (prod) => {
-    const size = prod.sizes?.[0]?.size || "";
-    if (!size) {
+    if (!(prod.sizes || []).length) {
       showToast(`${prod.name} has no sizes/options configured`, "error");
       return;
     }
     setItems((prev) => {
-      const found = prev.some((i) => i.productId === prod._id && i.size === size);
+      const found = prev.some((i) => i.productId === prod._id);
       return found
         ? prev.map((i) =>
-            i.productId === prod._id && i.size === size ? { ...i, quantity: i.quantity + 1 } : i,
+            i.productId === prod._id ? { ...i, quantity: i.quantity + 1 } : i,
           )
-        : [...prev, toItem(prod, size)];
+        : [...prev, toItem(prod)];
     });
   };
 
   const updateItem = (index, patch) =>
     setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)));
-
-  const changeSize = (index, size) => {
-    const target = items[index];
-    if (items.some((it, i) => i !== index && it.productId === target.productId && it.size === size)) {
-      showToast(`"${target.name} (${size})" is already in this bundle`, "error");
-      return;
-    }
-    updateItem(index, { size });
-  };
 
   const handleSubmit = async () => {
     if (!name.trim()) return showToast("Bundle name is required", "error");
@@ -98,7 +97,7 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
       const payload = {
         name: name.trim(),
         description: description.trim(),
-        items: items.map((it) => ({ product: it.productId, size: it.size, quantity: it.quantity })),
+        items: items.map((it) => ({ product: it.productId, quantity: it.quantity })),
       };
       if (isEdit) await API.patch(`/api/v1/bundles/${bundle._id}`, payload);
       else await API.post("/api/v1/bundles", payload);
@@ -196,9 +195,14 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
                 <p className="rounded-xl border border-dashed border-gray-300 py-8 text-center text-sm text-gray-500">No products added yet.</p>
               )}
               {items.map((it, idx) => (
-                <div key={`${it.productId}-${it.size}`} className="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                <div key={it.productId} className="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-3">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 break-words text-sm font-bold text-gray-900">{it.name}</span>
+                    <div className="min-w-0">
+                      <span className="block break-words text-sm font-bold text-gray-900">{it.name}</span>
+                      <span className="block text-xs text-gray-500 capitalize">
+                        {it.category} · {priceRangeText(it)}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
@@ -207,24 +211,6 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
                     >
                       <Trash2 size={18} />
                     </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {it.sizes.map((s) => (
-                      <button
-                        key={s.size}
-                        type="button"
-                        onClick={() => changeSize(idx, s.size)}
-                        aria-pressed={s.size === it.size}
-                        className={`min-h-[36px] rounded-lg border px-3 py-1 text-xs font-semibold ${
-                          s.size === it.size ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white text-gray-800 hover:border-blue-400"
-                        }`}
-                      >
-                        {s.size} · ₹{s.price}
-                        <span className={s.size === it.size ? "text-blue-100" : s.stock > 0 ? "text-gray-500" : "text-red-600"}>
-                          {" "}({s.stock > 0 ? `${s.stock} left` : "out of stock"})
-                        </span>
-                      </button>
-                    ))}
                   </div>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center rounded-xl border border-gray-300 bg-white">
@@ -236,7 +222,9 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
                         <Plus size={16} />
                       </button>
                     </div>
-                    <span className="text-base font-extrabold text-gray-900">{money(priceOf(it) * it.quantity)}</span>
+                    <span className="text-xs font-medium text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full">
+                      Size/option chosen at order time
+                    </span>
                   </div>
                 </div>
               ))}
@@ -246,8 +234,10 @@ const BundleModal = ({ bundle, products = [], onClose, onSave, showToast }) => {
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-gray-200 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4">
           <div className="mr-auto leading-tight">
-            <span className="block text-xs text-gray-500">Est. total</span>
-            <span className="text-lg font-black text-blue-700">{money(total)}</span>
+            <span className="block text-xs text-gray-500">Bundle contents</span>
+            <span className="text-sm font-black text-blue-700">
+              {items.length} {items.length === 1 ? "product" : "products"} · {totalUnits} {totalUnits === 1 ? "unit" : "units"}
+            </span>
           </div>
           <button type="button" onClick={onClose} disabled={saving} className="h-11 rounded-xl bg-gray-100 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-200">
             Cancel

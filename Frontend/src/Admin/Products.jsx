@@ -310,11 +310,6 @@ const Products = ({ showToast }) => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {bundles.map((b) => {
                 const bItems = b.items || [];
-                const total = bItems.reduce((sum, it) => {
-                  const p = it.product;
-                  const price = Number(p?.sizes?.find((s) => s.size === it.size)?.price || 0);
-                  return sum + price * Number(it.quantity || 1);
-                }, 0);
                 return (
                   <div key={b._id} className="glass-card rounded-2xl p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -322,14 +317,14 @@ const Products = ({ showToast }) => {
                         <h3 className="text-base font-extrabold text-gray-900">{b.name}</h3>
                         {b.description && <p className="text-xs text-gray-500 mt-0.5">{b.description}</p>}
                       </div>
-                      <span className="text-sm font-black text-blue-600 shrink-0">
-                        ₹{total.toLocaleString("en-IN")}
+                      <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full shrink-0">
+                        {bItems.length} {bItems.length === 1 ? "item" : "items"}
                       </span>
                     </div>
                     <div className="space-y-1 text-xs text-gray-600">
                       {bItems.map((it, idx) => (
-                        <p key={`${it.product?._id || idx}-${it.size}`}>
-                          • {it.product?.name || "Product"} ({it.size}) × {it.quantity}
+                        <p key={`${it.product?._id || idx}-${idx}`}>
+                          • {it.product?.name || "Product"} × {it.quantity}
                         </p>
                       ))}
                     </div>
