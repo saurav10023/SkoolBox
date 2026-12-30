@@ -1,6 +1,6 @@
 {
   "name": "SkoolBox",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "private": true,
   "scripts": {
     "android": "react-native run-android --mode=debug --appIdSuffix debug --active-arch-only",
