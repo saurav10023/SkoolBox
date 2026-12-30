@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Plus, Package, Tag, Pencil, RefreshCw, Eye, EyeOff, Trash2,
-  ChevronDown, AlertTriangle, PackageX, Boxes,
+  ChevronDown, AlertTriangle, PackageX, Boxes, Search, X, Layers,
 } from "lucide-react";
 import API from "../api/axios";
 import { normalizeCategory } from "../utils/product";
@@ -179,6 +179,8 @@ const Products = ({ showToast }) => {
   const [confirm, setConfirm] = useState(null);
   const [expandedIds, setExpandedIds] = useState(new Set());
   const [openCategory, setOpenCategory] = useState(null);
+  const [bundleQuery, setBundleQuery] = useState("");
+  const [bundleFilter, setBundleFilter] = useState("all");
 
   const fetchProducts = useCallback(async () => {
     try {
@@ -297,73 +299,244 @@ const Products = ({ showToast }) => {
       </div>
 
       {viewMode === "bundles" ? (
-        <div className="space-y-3">
-          {bundles.length === 0 ? (
-            <div className="glass-card rounded-2xl p-8 text-center space-y-2">
-              <Boxes size={28} className="mx-auto text-blue-300" />
-              <p className="text-sm font-bold text-gray-800">No bundles yet</p>
-              <p className="text-xs text-gray-500">
-                Create admin-only kits combining uniforms, bags, and stationery for fast order creation.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {bundles.map((b) => {
-                const bItems = b.items || [];
-                return (
-                  <div key={b._id} className="glass-card rounded-2xl p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-base font-extrabold text-gray-900">{b.name}</h3>
-                        {b.description && <p className="text-xs text-gray-500 mt-0.5">{b.description}</p>}
+        (() => {
+          const getBundleMeta = (b) => {
+            const bItems = b.items || [];
+            const cats = Array.from(
+              new Set(
+                bItems
+                  .map((it) => normalizeCategory(it.product?.category || "").toLowerCase())
+                  .filter(Boolean),
+              ),
+            );
+            let kitType = "uniform";
+            if (cats.length > 1) kitType = "mixed";
+            else if (cats[0]?.includes("bag")) kitType = "bag";
+            else if (cats[0]?.includes("stationery")) kitType = "stationery";
+
+            const totalUnits = bItems.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || 1)), 0);
+            let minTotal = 0;
+            let maxTotal = 0;
+            for (const it of bItems) {
+              const qty = Math.max(1, Number(it.quantity || 1));
+              const prices = (it.product?.sizes || []).map((s) => Number(s.price || 0)).filter((n) => n > 0);
+              if (prices.length) {
+                minTotal += Math.min(...prices) * qty;
+                maxTotal += Math.max(...prices) * qty;
+              }
+            }
+            return { bItems, cats, kitType, totalUnits, minTotal, maxTotal };
+          };
+
+          const BUNDLE_TABS = [
+            { key: "all", label: "All Kits", active: "bg-blue-600 text-white shadow-blue-500/25", idle: "bg-blue-50/80 text-blue-700 border-blue-200/80 hover:bg-blue-100" },
+            { key: "mixed", label: "Mixed Kits", active: "bg-violet-600 text-white shadow-violet-500/25", idle: "bg-violet-50/80 text-violet-700 border-violet-200/80 hover:bg-violet-100" },
+            { key: "uniform", label: "Uniforms", active: "bg-sky-600 text-white shadow-sky-500/25", idle: "bg-sky-50/80 text-sky-700 border-sky-200/80 hover:bg-sky-100" },
+            { key: "bag", label: "Bags", active: "bg-emerald-600 text-white shadow-emerald-500/25", idle: "bg-emerald-50/80 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100" },
+            { key: "stationery", label: "Stationery", active: "bg-amber-500 text-white shadow-amber-500/25", idle: "bg-amber-50/80 text-amber-700 border-amber-200/80 hover:bg-amber-100" },
+          ];
+
+          const KIT_THEME = {
+            mixed: { bar: "from-violet-500 to-fuchsia-500", badge: "bg-violet-100 text-violet-700", iconBg: "bg-violet-100 text-violet-600", label: "Mixed Kit" },
+            uniform: { bar: "from-blue-500 to-sky-500", badge: "bg-sky-100 text-sky-700", iconBg: "bg-sky-100 text-sky-600", label: "Uniform Kit" },
+            bag: { bar: "from-emerald-500 to-teal-500", badge: "bg-emerald-100 text-emerald-700", iconBg: "bg-emerald-100 text-emerald-600", label: "Bag Kit" },
+            stationery: { bar: "from-amber-500 to-orange-500", badge: "bg-amber-100 text-amber-700", iconBg: "bg-amber-100 text-amber-600", label: "Stationery Kit" },
+          };
+
+          const enriched = bundles.map((b) => ({ b, meta: getBundleMeta(b) }));
+          const q = bundleQuery.trim().toLowerCase();
+          const tabCounts = {
+            all: enriched.length,
+            mixed: enriched.filter((x) => x.meta.kitType === "mixed").length,
+            uniform: enriched.filter((x) => x.meta.kitType === "uniform").length,
+            bag: enriched.filter((x) => x.meta.kitType === "bag").length,
+            stationery: enriched.filter((x) => x.meta.kitType === "stationery").length,
+          };
+
+          const filteredBundles = enriched.filter(({ b, meta }) => {
+            if (bundleFilter !== "all" && meta.kitType !== bundleFilter) return false;
+            if (!q) return true;
+            if (b.name?.toLowerCase().includes(q) || b.description?.toLowerCase().includes(q)) return true;
+            return meta.bItems.some(
+              (it) =>
+                it.product?.name?.toLowerCase().includes(q) ||
+                it.product?.category?.toLowerCase().includes(q),
+            );
+          });
+
+          return (
+            <div className="space-y-4">
+              {/* Search & Colorful Tabs */}
+              <div className="glass-card rounded-2xl p-3.5 sm:p-4 space-y-3">
+                <div className="relative">
+                  <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-blue-500" />
+                  <input
+                    value={bundleQuery}
+                    onChange={(e) => setBundleQuery(e.target.value)}
+                    placeholder={`Search ${bundles.length} bundles by name, description, or included product...`}
+                    className="w-full h-11 pl-10 pr-10 rounded-xl bg-white/85 border border-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  />
+                  {bundleQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setBundleQuery("")}
+                      aria-label="Clear bundle search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {BUNDLE_TABS.map((t) => {
+                    const isActive = bundleFilter === t.key;
+                    return (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => setBundleFilter(t.key)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                          isActive
+                            ? `${t.active} border-transparent shadow-md`
+                            : t.idle
+                        }`}
+                      >
+                        <span>{t.label}</span>
+                        <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                          isActive ? "bg-white/25 text-white" : "bg-white/80 text-current"
+                        }`}>
+                          {tabCounts[t.key]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {bundles.length === 0 ? (
+                <div className="glass-card rounded-2xl p-8 text-center space-y-2">
+                  <Boxes size={28} className="mx-auto text-blue-400" />
+                  <p className="text-sm font-bold text-gray-800">No bundles yet</p>
+                  <p className="text-xs text-gray-500">
+                    Create admin-only kits combining uniforms, bags, and stationery for fast order creation.
+                  </p>
+                </div>
+              ) : filteredBundles.length === 0 ? (
+                <div className="glass-card rounded-2xl p-8 text-center space-y-2">
+                  <Search size={24} className="mx-auto text-gray-300" />
+                  <p className="text-sm font-bold text-gray-800">No matching bundles</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBundleQuery("");
+                      setBundleFilter("all");
+                    }}
+                    className="text-xs font-bold text-blue-600 hover:underline"
+                  >
+                    Reset search & filters
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {filteredBundles.map(({ b, meta }) => {
+                    const theme = KIT_THEME[meta.kitType];
+                    const priceText =
+                      meta.minTotal <= 0
+                        ? "Price at order"
+                        : meta.minTotal === meta.maxTotal
+                          ? `₹${meta.minTotal.toLocaleString("en-IN")}`
+                          : `₹${meta.minTotal.toLocaleString("en-IN")} – ₹${meta.maxTotal.toLocaleString("en-IN")}`;
+                    return (
+                      <div key={b._id} className="glass-card rounded-2xl overflow-hidden flex flex-col">
+                        <div className={`h-1.5 w-full bg-gradient-to-r ${theme.bar}`} />
+                        <div className="p-4 space-y-3 flex-1 flex flex-col">
+                          <div className="flex items-start gap-3">
+                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${theme.iconBg}`}>
+                              <Layers size={18} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <h3 className="text-base font-extrabold text-gray-900 truncate">{b.name}</h3>
+                                <span className={`text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 ${theme.badge}`}>
+                                  {theme.label}
+                                </span>
+                              </div>
+                              {b.description && (
+                                <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{b.description}</p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+                              {meta.bItems.length} {meta.bItems.length === 1 ? "product" : "products"}
+                            </span>
+                            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
+                              {meta.totalUnits} {meta.totalUnits === 1 ? "unit" : "units"}
+                            </span>
+                            <span className="text-[11px] font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                              Est. {priceText}
+                            </span>
+                          </div>
+
+                          <div className="rounded-xl bg-white/70 border border-white/90 p-2.5 space-y-1.5 flex-1">
+                            {meta.bItems.map((it, idx) => (
+                              <div key={`${it.product?._id || idx}-${idx}`} className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-semibold text-gray-800 truncate">
+                                  {it.product?.name || "Product"}
+                                </span>
+                                <span className="shrink-0 font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md">
+                                  × {it.quantity}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-[11px] font-medium text-gray-400">
+                              Sizes chosen at order time
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setBundleModal({ bundle: b })}
+                                className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 font-bold hover:bg-blue-100 transition-colors"
+                              >
+                                <Pencil size={12} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirm({
+                                    message: `Delete bundle "${b.name}"? This cannot be undone.`,
+                                    onConfirm: async () => {
+                                      setConfirm(null);
+                                      try {
+                                        await API.delete(`/api/v1/bundles/${b._id}`);
+                                        setBundles((prev) => prev.filter((x) => x._id !== b._id));
+                                        showToast("Bundle deleted", "success");
+                                      } catch {
+                                        showToast("Failed to delete bundle", "error");
+                                      }
+                                    },
+                                  })
+                                }
+                                className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-xl bg-red-50 text-red-600 font-bold hover:bg-red-100 transition-colors"
+                              >
+                                <Trash2 size={12} /> Delete
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                      <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full shrink-0">
-                        {bItems.length} {bItems.length === 1 ? "item" : "items"}
-                      </span>
-                    </div>
-                    <div className="space-y-1 text-xs text-gray-600">
-                      {bItems.map((it, idx) => (
-                        <p key={`${it.product?._id || idx}-${idx}`}>
-                          • {it.product?.name || "Product"} × {it.quantity}
-                        </p>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setBundleModal({ bundle: b })}
-                        className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-semibold hover:bg-blue-100"
-                      >
-                        <Pencil size={11} /> Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirm({
-                            message: `Delete bundle "${b.name}"? This cannot be undone.`,
-                            onConfirm: async () => {
-                              setConfirm(null);
-                              try {
-                                await API.delete(`/api/v1/bundles/${b._id}`);
-                                setBundles((prev) => prev.filter((x) => x._id !== b._id));
-                                showToast("Bundle deleted", "success");
-                              } catch {
-                                showToast("Failed to delete bundle", "error");
-                              }
-                            },
-                          })
-                        }
-                        className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-red-50 text-red-600 font-semibold hover:bg-red-100"
-                      >
-                        <Trash2 size={11} /> Delete
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          );
+        })()
       ) : (
         <>
 

@@ -2,18 +2,270 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { AlertCircle, Minus, Plus, Search, Trash2, X } from 'lucide-react-native';
 import API, { getErrorMessage } from '@/api/axios';
 import AdminSheet, { sheetStyles } from './AdminSheet';
 import { COLORS, formatPriceRange, titleCase } from './productUtils';
+
+const hasSizes = p => Boolean(p?.sizes?.length);
+
+const toItem = (prod, quantity) => ({
+  productId: prod._id,
+  name: prod.name,
+  category: prod.category || '',
+  product: prod,
+  quantity,
+});
+
+// − 2× +   (the minus turns into a bin when it would remove the line)
+function Stepper({ qty, name, onMinus, onPlus }) {
+  return (
+    <View style={styles.stepper}>
+      <Pressable
+        onPress={onMinus}
+        style={styles.stepBtn}
+        accessibilityRole="button"
+        accessibilityLabel={qty === 1 ? `Remove ${name}` : `Decrease ${name}`}
+      >
+        {qty === 1 ? (
+          <Trash2 size={15} color={COLORS.danger} />
+        ) : (
+          <Minus size={15} color={COLORS.body} />
+        )}
+      </Pressable>
+      <Text style={styles.qtyVal}>{qty}×</Text>
+      <Pressable
+        onPress={onPlus}
+        style={styles.stepBtn}
+        accessibilityRole="button"
+        accessibilityLabel={`Increase ${name}`}
+      >
+        <Plus size={15} color={COLORS.body} />
+      </Pressable>
+    </View>
+  );
+}
+
+function ProductPicker({ products, items, onClose, onConfirm }) {
+  const { width, height } = useWindowDimensions();
+  const isPhone = width < 640;
+  const twoColumns = width >= 900;
+
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const [draft, setDraft] = useState({}); // { productId: quantity to add }
+
+  const categories = useMemo(
+    () => [...new Set(products.map(p => p.category).filter(Boolean))].sort(),
+    [products],
+  );
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return products.filter(
+      p =>
+        (!category || p.category === category) &&
+        (!q ||
+          p.name?.toLowerCase().includes(q) ||
+          p.category?.toLowerCase().includes(q)),
+    );
+  }, [products, query, category]);
+
+  const inBundle = useMemo(
+    () => Object.fromEntries(items.map(i => [i.productId, i.quantity])),
+    [items],
+  );
+
+  const change = (id, delta) =>
+    setDraft(prev => {
+      const next = { ...prev, [id]: (prev[id] || 0) + delta };
+      if (next[id] <= 0) delete next[id];
+      return next;
+    });
+
+  // One of each product on screen that isn't selected or in the bundle yet
+  const unselected = visible.filter(
+    p => hasSizes(p) && !draft[p._id] && !inBundle[p._id],
+  );
+  const selectShown = () =>
+    setDraft(prev => ({
+      ...prev,
+      ...Object.fromEntries(unselected.map(p => [p._id, 1])),
+    }));
+
+  const count = Object.keys(draft).length;
+  const units = Object.values(draft).reduce((sum, q) => sum + q, 0);
+
+  const chip = (value, label) => (
+    <Pressable
+      key={value || 'all'}
+      onPress={() => setCategory(value)}
+      style={[styles.chip, category === value && styles.chipOn]}
+      accessibilityRole="button"
+      accessibilityState={{ selected: category === value }}
+    >
+      <Text style={[styles.chipText, category === value && styles.chipTextOn]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+
+  return (
+    <Modal
+      visible
+      transparent
+      animationType={isPhone ? 'slide' : 'fade'}
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
+        style={[styles.backdrop, isPhone ? styles.backdropPhone : styles.backdropWide]}
+      >
+        <View
+          style={[
+            styles.sheet,
+            { height: Math.min(height * 0.9, 760) },
+            isPhone ? styles.sheetPhone : { maxWidth: twoColumns ? 860 : 620 },
+          ]}
+        >
+          <View style={styles.rowBetween}>
+            <Text style={styles.pickerTitle}>Add products</Text>
+            <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close">
+              <X size={20} color={COLORS.muted} />
+            </Pressable>
+          </View>
+
+          <View style={styles.search}>
+            <Search size={16} color={COLORS.faint} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search by product or category"
+              placeholderTextColor={COLORS.faint}
+              style={styles.searchInput}
+              autoFocus={!isPhone}
+            />
+          </View>
+
+          {categories.length > 1 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={Platform.OS === 'web'}
+              style={styles.noGrow}
+              contentContainerStyle={styles.chips}
+              keyboardShouldPersistTaps="handled"
+            >
+              {chip('', 'All')}
+              {categories.map(c => chip(c, titleCase(c)))}
+            </ScrollView>
+          )}
+
+          {unselected.length > 1 && (
+            <Pressable onPress={selectShown} style={styles.selectAll} accessibilityRole="button">
+              <Text style={styles.linkText}>Select all {unselected.length} shown (1× each)</Text>
+            </Pressable>
+          )}
+
+          <ScrollView
+            style={styles.flex1}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.grid}
+          >
+            {visible.map(p => {
+              const qty = draft[p._id] || 0;
+              const available = hasSizes(p);
+              return (
+                <View
+                  key={p._id}
+                  style={[
+                    styles.pickRow,
+                    { width: twoColumns ? '49%' : '100%' },
+                    qty > 0 && styles.pickRowOn,
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => change(p._id, 1)}
+                    disabled={!available}
+                    style={[styles.flex1, !available && styles.dim]}
+                  >
+                    <Text style={styles.itemName} numberOfLines={2}>{p.name}</Text>
+                    <Text style={styles.itemMeta}>
+                      {!available
+                        ? 'No sizes/options configured'
+                        : `${titleCase(p.category || '')}, ${formatPriceRange(p)}`}
+                    </Text>
+                    {!!inBundle[p._id] && (
+                      <Text style={styles.linkText}>{inBundle[p._id]}× already in bundle</Text>
+                    )}
+                  </Pressable>
+                  {qty > 0 ? (
+                    <Stepper
+                      qty={qty}
+                      name={p.name}
+                      onMinus={() => change(p._id, -1)}
+                      onPlus={() => change(p._id, 1)}
+                    />
+                  ) : (
+                    available && (
+                      <Pressable
+                        onPress={() => change(p._id, 1)}
+                        style={styles.plusBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Select ${p.name}`}
+                      >
+                        <Plus size={18} color="#FFFFFF" />
+                      </Pressable>
+                    )
+                  )}
+                </View>
+              );
+            })}
+            {visible.length === 0 && (
+              <Text style={[styles.emptyText, styles.full]}>
+                No matching products. Try another search or category.
+              </Text>
+            )}
+          </ScrollView>
+
+          <View style={styles.pickerFooter}>
+            <View style={styles.flex1}>
+              <Text style={styles.itemName} accessibilityLiveRegion="polite">
+                {count ? `${count} selected, ${units} units` : 'Nothing selected'}
+              </Text>
+              {count > 0 && (
+                <Pressable onPress={() => setDraft({})} hitSlop={8}>
+                  <Text style={styles.linkText}>Clear</Text>
+                </Pressable>
+              )}
+            </View>
+            <Pressable
+              onPress={() => onConfirm(draft)}
+              disabled={!count}
+              style={[sheetStyles.primaryBtn, styles.addAll, !count && sheetStyles.disabled]}
+              accessibilityRole="button"
+            >
+              <Text style={sheetStyles.primaryText}>
+                {count ? `Add all (${units})` : 'Add all'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
 
 export default function BundleModal({
   bundle,
@@ -32,72 +284,39 @@ export default function BundleModal({
           typeof it.product === 'object' && it.product !== null
             ? it.product
             : products.find(p => p._id === it.product);
-        if (!prod) return null;
-        return {
-          productId: prod._id,
-          name: prod.name,
-          category: prod.category || '',
-          product: prod,
-          quantity: Number(it.quantity || 1),
-        };
+        return prod ? toItem(prod, Number(it.quantity || 1)) : null;
       })
       .filter(Boolean),
   );
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const filteredProducts = useMemo(() => {
-    const q = pickerQuery.trim().toLowerCase();
-    return products.filter(
-      p =>
-        !q ||
-        p.name?.toLowerCase().includes(q) ||
-        p.category?.toLowerCase().includes(q),
-    );
-  }, [products, pickerQuery]);
+  const totalUnits = items.reduce((sum, it) => sum + it.quantity, 0);
 
-  const addProduct = prod => {
-    if (!prod?.sizes?.length) {
-      setError(`${prod.name} has no sizes/options configured.`);
-      setPickerOpen(false);
-      return;
-    }
+  const addSelected = draft => {
     setItems(prev => {
-      const existingIdx = prev.findIndex(i => i.productId === prod._id);
-      if (existingIdx >= 0) {
-        return prev.map((item, idx) =>
-          idx === existingIdx ? { ...item, quantity: item.quantity + 1 } : item,
-        );
-      }
-      return [
-        ...prev,
-        {
-          productId: prod._id,
-          name: prod.name,
-          category: prod.category || '',
-          product: prod,
-          quantity: 1,
-        },
-      ];
+      const merged = prev.map(it => ({
+        ...it,
+        quantity: it.quantity + (draft[it.productId] || 0),
+      }));
+      const have = new Set(prev.map(it => it.productId));
+      const added = products
+        .filter(p => draft[p._id] && !have.has(p._id))
+        .map(p => toItem(p, draft[p._id]));
+      return [...merged, ...added];
     });
     setError('');
     setPickerOpen(false);
-    setPickerQuery('');
   };
 
-  const changeQty = (index, delta) => {
+  // Going below 1 removes the line
+  const changeQty = (id, delta) =>
     setItems(prev =>
-      prev.map((it, i) =>
-        i === index ? { ...it, quantity: Math.max(1, it.quantity + delta) } : it,
-      ),
+      prev
+        .map(it => (it.productId === id ? { ...it, quantity: it.quantity + delta } : it))
+        .filter(it => it.quantity > 0),
     );
-  };
-
-  const removeItem = index => {
-    setItems(prev => prev.filter((_, i) => i !== index));
-  };
 
   const handleSubmit = async () => {
     setError('');
@@ -115,10 +334,7 @@ export default function BundleModal({
       const payload = {
         name: name.trim(),
         description: description.trim(),
-        items: items.map(it => ({
-          product: it.productId,
-          quantity: it.quantity,
-        })),
+        items: items.map(it => ({ product: it.productId, quantity: it.quantity })),
       };
       if (isEdit) {
         await API.patch(`/api/v1/bundles/${bundle._id}`, payload);
@@ -193,244 +409,137 @@ export default function BundleModal({
         />
       </View>
 
-      <View style={styles.itemsHeader}>
-        <Text style={styles.label}>Products in bundle ({items.length})</Text>
+      <View style={styles.rowBetween}>
+        <Text style={styles.label}>
+          Products ({items.length}), {totalUnits} units
+        </Text>
         <Pressable
           onPress={() => setPickerOpen(true)}
           style={styles.addBtn}
           accessibilityRole="button"
         >
-          <Plus size={14} color="#FFFFFF" />
-          <Text style={styles.addBtnText}>Add product</Text>
+          <Plus size={15} color="#FFFFFF" />
+          <Text style={styles.addBtnText}>Add products</Text>
         </Pressable>
       </View>
 
       {items.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyText}>No products added yet. Tap "Add product" above.</Text>
-        </View>
+        <Pressable onPress={() => setPickerOpen(true)} style={styles.emptyBox}>
+          <Text style={styles.emptyText}>No products yet. Tap here to add several at once.</Text>
+        </Pressable>
       ) : (
         <View style={styles.listGap}>
-          {items.map((it, idx) => (
-            <View key={it.productId} style={styles.itemCard}>
-              <View style={styles.itemTop}>
-                <View style={styles.flex1}>
-                  <Text style={styles.itemName} numberOfLines={2}>
-                    {it.name}
-                  </Text>
-                  <Text style={styles.itemMeta}>
-                    {titleCase(it.category)} · {formatPriceRange(it.product)}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => removeItem(idx)}
-                  hitSlop={10}
-                  accessibilityLabel={`Remove ${it.name}`}
-                >
-                  <Trash2 size={16} color={COLORS.danger} />
-                </Pressable>
+          {items.map(it => (
+            <View key={it.productId} style={styles.pickRow}>
+              <View style={styles.flex1}>
+                <Text style={styles.itemName} numberOfLines={2}>{it.name}</Text>
+                <Text style={styles.itemMeta}>
+                  {titleCase(it.category)}, {formatPriceRange(it.product)}
+                </Text>
               </View>
-
-              <View style={styles.itemBottom}>
-                <Text style={styles.sizeHint}>Size/option chosen at order time</Text>
-                <View style={styles.stepper}>
-                  <Pressable
-                    onPress={() => changeQty(idx, -1)}
-                    style={styles.stepBtn}
-                    accessibilityLabel="Decrease quantity"
-                  >
-                    <Minus size={14} color={COLORS.body} />
-                  </Pressable>
-                  <Text style={styles.qtyVal}>{it.quantity}</Text>
-                  <Pressable
-                    onPress={() => changeQty(idx, 1)}
-                    style={styles.stepBtn}
-                    accessibilityLabel="Increase quantity"
-                  >
-                    <Plus size={14} color={COLORS.body} />
-                  </Pressable>
-                </View>
-              </View>
+              <Stepper
+                qty={it.quantity}
+                name={it.name}
+                onMinus={() => changeQty(it.productId, -1)}
+                onPlus={() => changeQty(it.productId, 1)}
+              />
             </View>
           ))}
         </View>
       )}
 
-      <Modal
-        visible={pickerOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setPickerOpen(false)}
-      >
-        <View style={styles.pickerBackdrop}>
-          <View style={styles.pickerSheet}>
-            <View style={styles.pickerHeader}>
-              <Text style={styles.pickerTitle}>Pick a product</Text>
-              <Pressable onPress={() => setPickerOpen(false)} hitSlop={12}>
-                <X size={18} color={COLORS.muted} />
-              </Pressable>
-            </View>
-            <View style={styles.pickerSearch}>
-              <Search size={16} color={COLORS.faint} />
-              <TextInput
-                value={pickerQuery}
-                onChangeText={setPickerQuery}
-                placeholder="Search by product or category..."
-                placeholderTextColor={COLORS.faint}
-                style={styles.pickerSearchInput}
-                autoFocus
-              />
-            </View>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pickerList}>
-              {filteredProducts.map(prod => (
-                <Pressable
-                  key={prod._id}
-                  onPress={() => addProduct(prod)}
-                  style={styles.pickerRow}
-                >
-                  <Text style={styles.pickerRowName} numberOfLines={1}>
-                    {prod.name}
-                  </Text>
-                  <Text style={styles.pickerRowCat}>{titleCase(prod.category || '')}</Text>
-                </Pressable>
-              ))}
-              {filteredProducts.length === 0 && (
-                <Text style={styles.emptyText}>No matching products</Text>
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      {pickerOpen && (
+        <ProductPicker
+          products={products}
+          items={items}
+          onClose={() => setPickerOpen(false)}
+          onConfirm={addSelected}
+        />
+      )}
     </AdminSheet>
   );
 }
 
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
+  full: { width: '100%' },
+  noGrow: { flexGrow: 0, flexShrink: 0 },
+  dim: { opacity: 0.5 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   label: { fontSize: 12, fontWeight: '700', color: COLORS.body, marginBottom: 6 },
   input: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: COLORS.text,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    backgroundColor: COLORS.subtle,
-  },
-  itemsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
+    minHeight: 44, paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: COLORS.text,
+    borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, backgroundColor: COLORS.subtle,
   },
   addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: COLORS.primary,
+    flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 40,
+    paddingHorizontal: 14, borderRadius: 999, backgroundColor: COLORS.primary,
   },
-  addBtnText: { fontSize: 12, fontWeight: '700', color: '#FFFFFF' },
+  addBtnText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
   emptyBox: {
-    padding: 16,
-    borderRadius: 12,
-    backgroundColor: COLORS.subtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
+    padding: 20, borderRadius: 12, backgroundColor: COLORS.subtle,
+    borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.border,
   },
   emptyText: { fontSize: 12, color: COLORS.muted, textAlign: 'center' },
-  listGap: { gap: 10 },
-  itemCard: {
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-    gap: 8,
-  },
-  itemTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
+  listGap: { gap: 8 },
   itemName: { fontSize: 13, fontWeight: '700', color: COLORS.text },
   itemMeta: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
-  itemBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  sizeHint: { fontSize: 11, color: COLORS.primary, fontWeight: '600', flex: 1 },
+  linkText: { fontSize: 12, fontWeight: '700', color: COLORS.primary, marginTop: 2 },
   stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.subtle,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    flexDirection: 'row', alignItems: 'center', borderRadius: 999,
+    backgroundColor: COLORS.subtle, borderWidth: 1, borderColor: COLORS.border,
   },
-  stepBtn: { padding: 4 },
-  qtyVal: { fontSize: 13, fontWeight: '700', color: COLORS.text, minWidth: 18, textAlign: 'center' },
+  stepBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  qtyVal: { minWidth: 30, textAlign: 'center', fontSize: 14, fontWeight: '800', color: COLORS.text },
+  plusBtn: {
+    width: 40, height: 40, borderRadius: 20, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: COLORS.primary,
+  },
   footer: { width: '100%', gap: 10 },
   footerButtons: { flexDirection: 'row', gap: 10 },
   formError: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderRadius: 10,
-    backgroundColor: COLORS.dangerSoft,
+    flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10,
+    borderRadius: 10, backgroundColor: COLORS.dangerSoft,
   },
   formErrorText: { flex: 1, fontSize: 12, fontWeight: '600', color: COLORS.danger },
-  pickerBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    justifyContent: 'center',
-    padding: 16,
+  backdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', alignItems: 'center' },
+  backdropPhone: { justifyContent: 'flex-end' },
+  backdropWide: { justifyContent: 'center', padding: 24 },
+  sheet: {
+    width: '100%', maxHeight: '92%', padding: 16, gap: 10,
+    borderRadius: 18, backgroundColor: COLORS.surface,
   },
-  pickerSheet: {
-    maxHeight: '78%',
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 16,
-    gap: 10,
+  sheetPhone: {
+    borderBottomLeftRadius: 0, borderBottomRightRadius: 0,
+    paddingBottom: Platform.OS === 'ios' ? 30 : 16,
   },
-  pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  pickerTitle: { fontSize: 16, fontWeight: '800', color: COLORS.text },
-  pickerSearch: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    minHeight: 42,
-    borderRadius: 12,
-    backgroundColor: COLORS.subtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+  pickerTitle: { fontSize: 17, fontWeight: '800', color: COLORS.text },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12,
+    borderRadius: 12, backgroundColor: COLORS.subtle, borderWidth: 1, borderColor: COLORS.border,
   },
-  pickerSearchInput: { flex: 1, fontSize: 14, color: COLORS.text, paddingVertical: 6 },
-  pickerList: { gap: 4, paddingBottom: 8 },
-  pickerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingVertical: 11,
-    paddingHorizontal: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+  searchInput: { flex: 1, fontSize: 14, color: COLORS.text, paddingVertical: 6 },
+  chips: { gap: 8 },
+  chip: {
+    minHeight: 36, justifyContent: 'center', paddingHorizontal: 14,
+    borderRadius: 999, borderWidth: 1, borderColor: COLORS.border,
   },
-  pickerRowName: { flex: 1, fontSize: 13, fontWeight: '600', color: COLORS.text },
-  pickerRowCat: { fontSize: 11, color: COLORS.muted },
+  chipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipText: { fontSize: 12, fontWeight: '700', color: COLORS.body },
+  chipTextOn: { color: '#FFFFFF' },
+  selectAll: { alignSelf: 'flex-start', paddingVertical: 4 },
+  grid: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between',
+    alignContent: 'flex-start', rowGap: 8,
+  },
+  pickRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 64, padding: 12,
+    borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface,
+  },
+  pickRowOn: { borderColor: COLORS.primary, backgroundColor: COLORS.subtle },
+  pickerFooter: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingTop: 12, borderTopWidth: 1, borderTopColor: COLORS.border,
+  },
+  addAll: { flex: 1, maxWidth: 240 },
 });

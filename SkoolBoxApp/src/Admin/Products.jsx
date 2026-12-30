@@ -15,6 +15,7 @@ import {
   ArrowUpDown,
   Boxes,
   ChevronDown,
+  Layers,
   Package,
   Pencil,
   Plus,
@@ -66,6 +67,8 @@ export default function Products({ showToast, onStatsChange }) {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState('');
+  const [bundleQuery, setBundleQuery] = useState('');
+  const [bundleFilter, setBundleFilter] = useState('all');
   const [statusKey, setStatusKey] = useState('all');
   const [category, setCategory] = useState('all');
   const [sortIndex, setSortIndex] = useState(0);
@@ -270,76 +273,239 @@ export default function Products({ showToast, onStatsChange }) {
       </View>
 
       {viewMode === 'bundles' ? (
-        <View style={styles.gap}>
-          <View style={styles.bundleTopRow}>
-            <Text style={styles.bundleHint}>
-              Admin-only kits for fast order creation
-            </Text>
-            <Pressable
-              onPress={() => setSheet({ type: 'bundle-add' })}
-              style={styles.primaryBtn}
-              accessibilityRole="button"
-            >
-              <Plus size={17} color="#FFFFFF" />
-              <Text style={styles.primaryText}>New bundle</Text>
-            </Pressable>
-          </View>
+        (() => {
+          const getBundleMeta = b => {
+            const bItems = b.items || [];
+            const cats = Array.from(
+              new Set(
+                bItems
+                  .map(it => String(it.product?.category || '').trim().toLowerCase())
+                  .filter(Boolean),
+              ),
+            );
+            let kitType = 'uniform';
+            if (cats.length > 1) kitType = 'mixed';
+            else if (cats[0]?.includes('bag')) kitType = 'bag';
+            else if (cats[0]?.includes('stationery')) kitType = 'stationery';
 
-          {bundlesLoading && bundles.length === 0 ? (
-            <Pulse style={styles.skeleton} />
-          ) : bundles.length === 0 ? (
-            <View style={styles.stateBox}>
-              <Boxes size={28} color={COLORS.faint} />
-              <Text style={styles.stateTitle}>No bundles yet</Text>
-              <Text style={styles.stateHint}>
-                Group uniform, bag, and stationery items into a one-tap kit.
-              </Text>
-            </View>
-          ) : (
-            bundles.map(b => {
-              const bundleItems = b.items || [];
-              return (
-                <View key={b._id} style={styles.bundleCard}>
-                  <View style={styles.bundleHead}>
-                    <View style={styles.flex1}>
-                      <Text style={styles.bundleName}>{b.name}</Text>
-                      {!!b.description && (
-                        <Text style={styles.bundleDesc}>{b.description}</Text>
-                      )}
-                    </View>
-                    <Text style={styles.bundleTotal}>{bundleItems.length} items</Text>
-                  </View>
+            const totalUnits = bItems.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || 1)), 0);
+            let minTotal = 0;
+            let maxTotal = 0;
+            for (const it of bItems) {
+              const qty = Math.max(1, Number(it.quantity || 1));
+              const prices = (it.product?.sizes || []).map(s => Number(s.price || 0)).filter(n => n > 0);
+              if (prices.length) {
+                minTotal += Math.min(...prices) * qty;
+                maxTotal += Math.max(...prices) * qty;
+              }
+            }
+            return { bItems, kitType, totalUnits, minTotal, maxTotal };
+          };
 
-                  <View style={styles.bundleItemsList}>
-                    {bundleItems.map((it, idx) => (
-                      <Text key={`${it.product?._id || idx}-${idx}`} style={styles.bundleItemLine}>
-                        • {it.product?.name || 'Product'} × {it.quantity}
-                      </Text>
-                    ))}
-                  </View>
+          const BUNDLE_TABS = [
+            { key: 'all', label: 'All Kits', chip: styles.tabAll, activeChip: styles.tabAllActive, text: styles.tabAllText },
+            { key: 'mixed', label: 'Mixed Kits', chip: styles.tabMixed, activeChip: styles.tabMixedActive, text: styles.tabMixedText },
+            { key: 'uniform', label: 'Uniforms', chip: styles.tabUniform, activeChip: styles.tabUniformActive, text: styles.tabUniformText },
+            { key: 'bag', label: 'Bags', chip: styles.tabBag, activeChip: styles.tabBagActive, text: styles.tabBagText },
+            { key: 'stationery', label: 'Stationery', chip: styles.tabStationery, activeChip: styles.tabStationeryActive, text: styles.tabStationeryText },
+          ];
 
-                  <View style={styles.bundleActions}>
-                    <Pressable
-                      onPress={() => setSheet({ type: 'bundle-edit', bundle: b })}
-                      style={styles.bundleActionBtn}
-                    >
-                      <Pencil size={14} color={COLORS.primary} />
-                      <Text style={styles.bundleActionText}>Edit</Text>
+          const KIT_THEME = {
+            mixed: { bar: styles.kitBarMixed, badge: styles.kitBadgeMixed, badgeText: styles.kitTextMixed, iconColor: '#6D28D9', label: 'Mixed Kit' },
+            uniform: { bar: styles.kitBarUniform, badge: styles.kitBadgeUniform, badgeText: styles.kitTextUniform, iconColor: '#0369A1', label: 'Uniform Kit' },
+            bag: { bar: styles.kitBarBag, badge: styles.kitBadgeBag, badgeText: styles.kitTextBag, iconColor: '#047857', label: 'Bag Kit' },
+            stationery: { bar: styles.kitBarStationery, badge: styles.kitBadgeStationery, badgeText: styles.kitTextStationery, iconColor: '#B45309', label: 'Stationery Kit' },
+          };
+
+          const enriched = bundles.map(b => ({ b, meta: getBundleMeta(b) }));
+          const bq = bundleQuery.trim().toLowerCase();
+          const tabCounts = {
+            all: enriched.length,
+            mixed: enriched.filter(x => x.meta.kitType === 'mixed').length,
+            uniform: enriched.filter(x => x.meta.kitType === 'uniform').length,
+            bag: enriched.filter(x => x.meta.kitType === 'bag').length,
+            stationery: enriched.filter(x => x.meta.kitType === 'stationery').length,
+          };
+
+          const filteredBundles = enriched.filter(({ b, meta }) => {
+            if (bundleFilter !== 'all' && meta.kitType !== bundleFilter) return false;
+            if (!bq) return true;
+            if (b.name?.toLowerCase().includes(bq) || b.description?.toLowerCase().includes(bq)) return true;
+            return meta.bItems.some(
+              it =>
+                it.product?.name?.toLowerCase().includes(bq) ||
+                it.product?.category?.toLowerCase().includes(bq),
+            );
+          });
+
+          return (
+            <View style={styles.gap}>
+              <View style={styles.row}>
+                <View style={styles.searchBox}>
+                  <Search size={17} color={COLORS.primary} />
+                  <TextInput
+                    value={bundleQuery}
+                    onChangeText={setBundleQuery}
+                    placeholder={`Search ${bundles.length} bundles or items...`}
+                    placeholderTextColor={COLORS.faint}
+                    returnKeyType="search"
+                    autoCorrect={false}
+                    style={styles.searchInput}
+                  />
+                  {!!bundleQuery && (
+                    <Pressable onPress={() => setBundleQuery('')} hitSlop={12} accessibilityLabel="Clear bundle search">
+                      <X size={16} color={COLORS.muted} />
                     </Pressable>
-                    <Pressable
-                      onPress={() => setSheet({ type: 'bundle-delete', bundle: b })}
-                      disabled={busyId === b._id}
-                      style={[styles.bundleActionBtn, styles.bundleDeleteBtn]}
-                    >
-                      <Trash2 size={14} color={COLORS.danger} />
-                      <Text style={styles.bundleDeleteText}>Delete</Text>
-                    </Pressable>
-                  </View>
+                  )}
                 </View>
-              );
-            })
-          )}
-        </View>
+                <Pressable
+                  onPress={() => setSheet({ type: 'bundle-add' })}
+                  style={styles.primaryBtn}
+                  accessibilityRole="button"
+                >
+                  <Plus size={17} color="#FFFFFF" />
+                  <Text style={styles.primaryText}>New</Text>
+                </Pressable>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+                {BUNDLE_TABS.map(t => {
+                  const active = bundleFilter === t.key;
+                  return (
+                    <Pressable
+                      key={t.key}
+                      onPress={() => setBundleFilter(t.key)}
+                      style={[
+                        styles.bundleTabChip,
+                        t.chip,
+                        active && t.activeChip,
+                      ]}
+                    >
+                      <Text style={[styles.bundleTabText, t.text, active && styles.bundleTabTextActive]}>
+                        {t.label}
+                      </Text>
+                      <View style={[styles.bundleTabCount, active ? styles.bundleTabCountActive : styles.bundleTabCountIdle]}>
+                        <Text style={[styles.bundleTabCountText, t.text, active && styles.bundleTabTextActive]}>
+                          {tabCounts[t.key]}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {bundlesLoading && bundles.length === 0 ? (
+                <Pulse style={styles.skeleton} />
+              ) : bundles.length === 0 ? (
+                <View style={styles.stateBox}>
+                  <Boxes size={28} color={COLORS.faint} />
+                  <Text style={styles.stateTitle}>No bundles yet</Text>
+                  <Text style={styles.bundleHint}>
+                    Group uniform, bag, and stationery items into a one-tap kit.
+                  </Text>
+                </View>
+              ) : filteredBundles.length === 0 ? (
+                <View style={styles.stateBox}>
+                  <Search size={24} color={COLORS.faint} />
+                  <Text style={styles.stateTitle}>No matching bundles</Text>
+                  <Pressable
+                    onPress={() => {
+                      setBundleQuery('');
+                      setBundleFilter('all');
+                    }}
+                  >
+                    <Text style={styles.link}>Reset search & filters</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                filteredBundles.map(({ b, meta }) => {
+                  const theme = KIT_THEME[meta.kitType];
+                  const priceText =
+                    meta.minTotal <= 0
+                      ? 'Price at order'
+                      : meta.minTotal === meta.maxTotal
+                        ? `₹${meta.minTotal.toLocaleString('en-IN')}`
+                        : `₹${meta.minTotal.toLocaleString('en-IN')} – ₹${meta.maxTotal.toLocaleString('en-IN')}`;
+                  return (
+                    <View key={b._id} style={styles.bundleCard}>
+                      <View style={[styles.bundleAccentBar, theme.bar]} />
+                      <View style={styles.bundleCardBody}>
+                        <View style={styles.bundleHead}>
+                          <View style={[styles.bundleIconBox, theme.badge]}>
+                            <Layers size={18} color={theme.iconColor} />
+                          </View>
+                          <View style={styles.flex1}>
+                            <View style={styles.bundleTitleRow}>
+                              <Text style={styles.bundleName} numberOfLines={1}>{b.name}</Text>
+                              <View style={[styles.bundleKitBadge, theme.badge]}>
+                                <Text style={[styles.bundleKitBadgeText, theme.badgeText]}>
+                                  {theme.label}
+                                </Text>
+                              </View>
+                            </View>
+                            {!!b.description && (
+                              <Text style={styles.bundleDesc} numberOfLines={2}>{b.description}</Text>
+                            )}
+                          </View>
+                        </View>
+
+                        <View style={styles.bundleMetaPills}>
+                          <View style={styles.bundleMetaPillNeutral}>
+                            <Text style={styles.bundleMetaNeutralText}>
+                              {meta.bItems.length} {meta.bItems.length === 1 ? 'product' : 'products'}
+                            </Text>
+                          </View>
+                          <View style={styles.bundleMetaPillIndigo}>
+                            <Text style={styles.bundleMetaIndigoText}>
+                              {meta.totalUnits} {meta.totalUnits === 1 ? 'unit' : 'units'}
+                            </Text>
+                          </View>
+                          <View style={styles.bundleMetaPillGreen}>
+                            <Text style={styles.bundleMetaGreenText}>Est. {priceText}</Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.bundleItemsBox}>
+                          {meta.bItems.map((it, idx) => (
+                            <View key={`${it.product?._id || idx}-${idx}`} style={styles.bundleItemRow}>
+                              <Text style={styles.bundleItemLine} numberOfLines={1}>
+                                {it.product?.name || 'Product'}
+                              </Text>
+                              <View style={styles.bundleQtyChip}>
+                                <Text style={styles.bundleQtyText}>× {it.quantity}</Text>
+                              </View>
+                            </View>
+                          ))}
+                        </View>
+
+                        <View style={styles.bundleFooterRow}>
+                          <Text style={styles.bundleOrderNote}>Sizes chosen at order</Text>
+                          <View style={styles.bundleActions}>
+                            <Pressable
+                              onPress={() => setSheet({ type: 'bundle-edit', bundle: b })}
+                              style={styles.bundleActionBtn}
+                            >
+                              <Pencil size={14} color={COLORS.primary} />
+                              <Text style={styles.bundleActionText}>Edit</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => setSheet({ type: 'bundle-delete', bundle: b })}
+                              disabled={busyId === b._id}
+                              style={[styles.bundleActionBtn, styles.bundleDeleteBtn]}
+                            >
+                              <Trash2 size={14} color={COLORS.danger} />
+                              <Text style={styles.bundleDeleteText}>Delete</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          );
+        })()
       ) : (
         <>
       <View style={styles.row}>
@@ -555,27 +721,79 @@ const styles = StyleSheet.create({
   modeBtnActive: { backgroundColor: COLORS.surface, elevation: 1 },
   modeText: { fontSize: 13, fontWeight: '600', color: COLORS.muted },
   modeTextActive: { color: COLORS.primary, fontWeight: '700' },
-  bundleTopRow: {
+  bundleHint: { fontSize: 12, color: COLORS.muted, textAlign: 'center' },
+  bundleTabChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
   },
-  bundleHint: { flex: 1, fontSize: 12, color: COLORS.muted },
+  bundleTabText: { fontSize: 12, fontWeight: '700' },
+  bundleTabTextActive: { color: '#FFFFFF' },
+  tabAll: { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' },
+  tabAllActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  tabAllText: { color: '#1D4ED8' },
+  tabMixed: { backgroundColor: '#F5F3FF', borderColor: '#DDD6FE' },
+  tabMixedActive: { backgroundColor: '#7C3AED', borderColor: '#7C3AED' },
+  tabMixedText: { color: '#6D28D9' },
+  tabUniform: { backgroundColor: '#F0F9FF', borderColor: '#BAE6FD' },
+  tabUniformActive: { backgroundColor: '#0284C7', borderColor: '#0284C7' },
+  tabUniformText: { color: '#0369A1' },
+  tabBag: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+  tabBagActive: { backgroundColor: '#059669', borderColor: '#059669' },
+  tabBagText: { color: '#047857' },
+  tabStationery: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  tabStationeryActive: { backgroundColor: '#D97706', borderColor: '#D97706' },
+  tabStationeryText: { color: '#B45309' },
+  kitBarMixed: { backgroundColor: '#7C3AED' },
+  kitBadgeMixed: { backgroundColor: '#F5F3FF' },
+  kitTextMixed: { color: '#6D28D9' },
+  kitBarUniform: { backgroundColor: '#0284C7' },
+  kitBadgeUniform: { backgroundColor: '#F0F9FF' },
+  kitTextUniform: { color: '#0369A1' },
+  kitBarBag: { backgroundColor: '#059669' },
+  kitBadgeBag: { backgroundColor: '#ECFDF5' },
+  kitTextBag: { color: '#047857' },
+  kitBarStationery: { backgroundColor: '#D97706' },
+  kitBadgeStationery: { backgroundColor: '#FFFBEB' },
+  kitTextStationery: { color: '#B45309' },
+  bundleTabCount: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999 },
+  bundleTabCountActive: { backgroundColor: 'rgba(255,255,255,0.25)' },
+  bundleTabCountIdle: { backgroundColor: 'rgba(255,255,255,0.85)' },
+  bundleTabCountText: { fontSize: 10, fontWeight: '800' },
   bundleCard: {
-    padding: 14,
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
-    gap: 10,
+    overflow: 'hidden',
   },
+  bundleAccentBar: { height: 5, width: '100%' },
+  bundleCardBody: { padding: 14, gap: 10 },
   bundleHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  bundleName: { fontSize: 15, fontWeight: '800', color: COLORS.text },
+  bundleIconBox: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  bundleTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  bundleName: { flex: 1, fontSize: 15, fontWeight: '800', color: COLORS.text },
+  bundleKitBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  bundleKitBadgeText: { fontSize: 10, fontWeight: '800', textTransform: 'uppercase' },
   bundleDesc: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
-  bundleTotal: { fontSize: 15, fontWeight: '800', color: COLORS.primary },
-  bundleItemsList: { gap: 4 },
-  bundleItemLine: { fontSize: 12, color: COLORS.body },
+  bundleMetaPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bundleMetaPillNeutral: { backgroundColor: '#F1F5F9', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  bundleMetaNeutralText: { fontSize: 11, fontWeight: '700', color: '#475569' },
+  bundleMetaPillIndigo: { backgroundColor: '#EEF2FF', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  bundleMetaIndigoText: { fontSize: 11, fontWeight: '700', color: '#4338CA' },
+  bundleMetaPillGreen: { backgroundColor: '#ECFDF5', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  bundleMetaGreenText: { fontSize: 11, fontWeight: '800', color: '#047857' },
+  bundleItemsBox: { backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, gap: 6, borderWidth: 1, borderColor: '#EEF2F7' },
+  bundleItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  bundleItemLine: { flex: 1, fontSize: 12, fontWeight: '600', color: COLORS.body },
+  bundleQtyChip: { backgroundColor: '#EFF6FF', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 },
+  bundleQtyText: { fontSize: 11, fontWeight: '800', color: '#1D4ED8' },
+  bundleFooterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 2 },
+  bundleOrderNote: { fontSize: 11, color: COLORS.faint, fontWeight: '500' },
   bundleActions: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end' },
   bundleActionBtn: {
     flexDirection: 'row',
